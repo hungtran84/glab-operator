@@ -1,0 +1,15 @@
+id: cks-supply-chain-image-digest
+title: "Pin Workload Images to Immutable Digests and Remove Untrusted Deployments"
+exam: CKS
+domain: "Supply Chain Security"
+difficulty: intermediate
+estimatedMinutes: 12
+nodes: 1
+ttlSeconds: 7200
+description: |
+  In namespace supply-chain, checkout uses the mutable :latest tag and legacy-tool uses an unapproved older image. Pin checkout to an immutable SHA256 digest and remove legacy-tool.
+nodeConfigs:
+  - name: controlplane
+    role: control-plane
+    labels:
+      "node-role.kubernetes.io/control-plane": ""

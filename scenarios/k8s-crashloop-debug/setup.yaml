@@ -5,10 +5,8 @@ metadata:
   namespace: default
   labels:
     app: web-app
-    lab.glab.io/scenario: k8s-crashloop-debug
 spec:
   replicas: 1
-  # Recreate avoids a surge pod during rollout, which can exceed the lab memory quota.
   strategy:
     type: Recreate
   selector:
@@ -22,7 +20,6 @@ spec:
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000
-        runAsGroup: 1000
         seccompProfile:
           type: RuntimeDefault
       containers:
@@ -33,7 +30,7 @@ spec:
             - -c
             - |
               if [ "$APP_MODE" != "production" ]; then
-                echo "FATAL: invalid APP_MODE='${APP_MODE}', expected APP_MODE=production" >&2
+                echo "FATAL: invalid APP_MODE='$APP_MODE' (expected 'production')" >&2
                 exit 1
               fi
               echo "web-app started in production mode"
@@ -41,23 +38,15 @@ spec:
           env:
             - name: APP_MODE
               value: broken
-          readinessProbe:
-            exec:
-              command:
-                - /bin/sh
-                - -c
-                - '[ "$APP_MODE" = "production" ]'
-            initialDelaySeconds: 2
-            periodSeconds: 5
           resources:
             requests:
-              cpu: 50m
-              memory: 64Mi
+              cpu: 25m
+              memory: 32Mi
             limits:
               cpu: 100m
               memory: 128Mi
           securityContext:
             allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
             capabilities:
-              drop:
-                - ALL
+              drop: ["ALL"]

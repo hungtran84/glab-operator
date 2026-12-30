@@ -1,0 +1,15 @@
+id: cks-rbac-cluster-audit
+title: "Revoke Over-Privileged cluster-admin Binding and Scope to Namespace"
+exam: CKS
+domain: "Cluster Setup & RBAC"
+difficulty: advanced
+estimatedMinutes: 15
+nodes: 1
+ttlSeconds: 7200
+description: |
+  ServiceAccount dev-bot in dev-ops has been granted cluster-admin via ClusterRoleBinding dev-cluster-admin. Revoke it and replace it with a namespaced read-only pod Role.
+nodeConfigs:
+  - name: controlplane
+    role: control-plane
+    labels:
+      "node-role.kubernetes.io/control-plane": ""

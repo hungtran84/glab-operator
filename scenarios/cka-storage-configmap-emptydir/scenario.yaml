@@ -1,0 +1,15 @@
+id: cka-storage-configmap-emptydir
+title: "Mount a ConfigMap and Share an emptyDir Volume with a Sidecar"
+exam: CKA
+domain: "Storage"
+difficulty: beginner
+estimatedMinutes: 15
+nodes: 1
+ttlSeconds: 7200
+description: |
+  Create ConfigMap app-config in storage-lab, mount it read-only into log-processor, and add a reader sidecar sharing an emptyDir volume named shared-logs.
+nodeConfigs:
+  - name: controlplane
+    role: control-plane
+    labels:
+      "node-role.kubernetes.io/control-plane": ""

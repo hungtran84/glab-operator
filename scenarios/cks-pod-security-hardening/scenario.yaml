@@ -1,0 +1,15 @@
+id: cks-pod-security-hardening
+title: "Enforce Restricted Pod Security Standards and Harden a Deployment"
+exam: CKS
+domain: "Pod Security & Hardening"
+difficulty: intermediate
+estimatedMinutes: 15
+nodes: 1
+ttlSeconds: 7200
+description: |
+  Label namespace secure-app to enforce the restricted Pod Security Standard and harden Deployment api-server with non-root, read-only rootfs, dropped capabilities, and RuntimeDefault seccomp.
+nodeConfigs:
+  - name: controlplane
+    role: control-plane
+    labels:
+      "node-role.kubernetes.io/control-plane": ""

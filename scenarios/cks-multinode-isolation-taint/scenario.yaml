@@ -1,0 +1,19 @@
+id: cks-multinode-isolation-taint
+title: "Isolate Sensitive Workloads onto a Dedicated Hardened Node"
+exam: CKS
+domain: "Cluster Hardening"
+difficulty: advanced
+estimatedMinutes: 15
+nodes: 2
+ttlSeconds: 7200
+description: |
+  In this 2-node cluster, dedicate node01 for high-security workloads using taints and labels so vault-proxy runs exclusively on node01 (non-root) while public-web remains on controlplane.
+nodeConfigs:
+  - name: controlplane
+    role: control-plane
+    labels:
+      "node-role.kubernetes.io/control-plane": ""
+  - name: node01
+    role: worker
+    labels:
+      "role": "worker"

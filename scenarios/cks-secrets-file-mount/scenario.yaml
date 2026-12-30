@@ -1,0 +1,15 @@
+id: cks-secrets-file-mount
+title: "Migrate Hardcoded Credentials to a Read-Only Mounted Secret"
+exam: CKS
+domain: "Secrets Management"
+difficulty: beginner
+estimatedMinutes: 12
+nodes: 1
+ttlSeconds: 7200
+description: |
+  Deployment billing in vault-lab exposes DB_PASSWORD in plain-text env vars. Move the password into Secret db-credentials and mount it read-only at /etc/secrets.
+nodeConfigs:
+  - name: controlplane
+    role: control-plane
+    labels:
+      "node-role.kubernetes.io/control-plane": ""

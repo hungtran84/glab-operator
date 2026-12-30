@@ -1,0 +1,15 @@
+id: cks-rbac-least-privilege
+title: "Enforce Least-Privilege RBAC and Disable Default Token Automount"
+exam: CKS
+domain: "Cluster Setup & RBAC"
+difficulty: intermediate
+estimatedMinutes: 15
+nodes: 1
+ttlSeconds: 7200
+description: |
+  ServiceAccount ci-viewer in audit-team has wildcard Role permissions. Restrict ci-role to read-only access on pods and pod logs, and disable automountServiceAccountToken on the default ServiceAccount.
+nodeConfigs:
+  - name: controlplane
+    role: control-plane
+    labels:
+      "node-role.kubernetes.io/control-plane": ""

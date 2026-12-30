@@ -2,7 +2,6 @@ package controller
 
 import (
 	"context"
-	"fmt"
 	"strings"
 	"time"
 
@@ -119,7 +118,7 @@ func (r *LabSessionReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	}
 	if session.Status.Phase == "" || session.Status.Phase == labv1alpha1.PhasePending {
 		session.Status.Phase = labv1alpha1.PhaseProvisioning
-		session.Status.Message = "Creating isolated namespace and vCluster"
+		session.Status.Message = "Provisioning lab cluster"
 		statusChanged = true
 	}
 	if statusChanged {
@@ -149,7 +148,7 @@ func (r *LabSessionReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	if err := r.ensureLabResources(ctx, &session, labNS); err != nil {
 		logger.Error(err, "failed to ensure lab resources", "session", session.Name)
 		session.Status.Phase = labv1alpha1.PhaseFailed
-		session.Status.Message = fmt.Sprintf("Failed to provision resources: %v", err)
+		session.Status.Message = "Failed to provision lab environment"
 		_ = r.Status().Update(ctx, &session)
 		return ctrl.Result{RequeueAfter: 10 * time.Second}, nil
 	}
@@ -184,15 +183,25 @@ func (r *LabSessionReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		}
 		if err := seedFn(ctx, kubeconfigBytes, session.Spec.Scenario); err != nil {
 			logger.Error(err, "scenario seeding retry", "session", session.Name, "scenario", session.Spec.Scenario)
-			session.Status.Message = fmt.Sprintf("Waiting to seed scenario: %v", err)
+			session.Status.Message = "Initializing lab environment"
 			_ = r.Status().Update(ctx, &session)
 			return ctrl.Result{RequeueAfter: 5 * time.Second}, nil
 		}
 		session.Status.ScenarioSeeded = true
-		session.Status.Message = "Scenario seeded, starting shell pod"
+		session.Status.Message = "Starting interactive terminal"
 		if err := r.Status().Update(ctx, &session); err != nil {
 			return ctrl.Result{}, err
 		}
+	}
+
+	// Ensure sanitized student kubeconfig Secret exists before launching shell pod.
+	sanitizedSecret, err := sanitizedKubeconfigSecret(labNS, kubeconfigBytes)
+	if err != nil {
+		logger.Error(err, "failed to sanitize kubeconfig", "session", session.Name)
+		return ctrl.Result{RequeueAfter: 5 * time.Second}, nil
+	}
+	if err := r.ensureExists(ctx, sanitizedSecret); err != nil {
+		return ctrl.Result{}, err
 	}
 
 	// Ensure lab-shell pod exists and is Ready.
@@ -210,10 +219,15 @@ func (r *LabSessionReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	// Mark Ready.
 	if session.Status.Phase != labv1alpha1.PhaseReady {
 		session.Status.Phase = labv1alpha1.PhaseReady
-		session.Status.Message = "vCluster and terminal shell ready"
+		session.Status.Message = "Lab environment ready"
 		if err := r.Status().Update(ctx, &session); err != nil {
 			return ctrl.Result{}, err
 		}
+	}
+
+	// Refresh virtual node heartbeats so node-lifecycle-controller keeps them Ready.
+	if r.SeedFunc == nil {
+		_ = RefreshVirtualNodeHeartbeats(ctx, kubeconfigBytes)
 	}
 
 	// Requeue before next TTL or idle deadline.
@@ -221,8 +235,8 @@ func (r *LabSessionReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	if untilIdle := time.Until(idleDeadline); untilIdle < nextCheck {
 		nextCheck = untilIdle
 	}
-	if nextCheck > 1*time.Minute {
-		nextCheck = 1 * time.Minute
+	if nextCheck > 20*time.Second {
+		nextCheck = 20 * time.Second
 	}
 	if nextCheck < 5*time.Second {
 		nextCheck = 5 * time.Second
@@ -242,6 +256,7 @@ func (r *LabSessionReconciler) ensureLabResources(ctx context.Context, session *
 		vclusterRoleBinding(ns),
 		vclusterConfigSecret(ns),
 		vclusterService(ns),
+		controlPlaneService(ns),
 		vclusterHeadlessService(ns),
 		vclusterStatefulSet(ns),
 	}

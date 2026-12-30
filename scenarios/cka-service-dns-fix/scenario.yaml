@@ -1,0 +1,15 @@
+id: cka-service-dns-fix
+title: "Fix a Misconfigured Service Selector and TargetPort"
+exam: CKA
+domain: "Services & Networking"
+difficulty: beginner
+estimatedMinutes: 12
+nodes: 1
+ttlSeconds: 7200
+description: |
+  In namespace shop, Service catalog-svc has zero endpoints and routes to the wrong targetPort. Repair its selector and port mapping so traffic reaches catalog-api on port 8080.
+nodeConfigs:
+  - name: controlplane
+    role: control-plane
+    labels:
+      "node-role.kubernetes.io/control-plane": ""

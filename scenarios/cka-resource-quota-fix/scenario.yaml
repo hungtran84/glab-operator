@@ -1,0 +1,15 @@
+id: cka-resource-quota-fix
+title: "Troubleshoot Pods Blocked by a Namespace ResourceQuota"
+exam: CKA
+domain: "Troubleshooting"
+difficulty: intermediate
+estimatedMinutes: 12
+nodes: 1
+ttlSeconds: 7200
+description: |
+  Deployment ledger in namespace finance has 0 pods created because its resource requests exceed finance-quota. Right-size the Deployment without deleting the ResourceQuota.
+nodeConfigs:
+  - name: controlplane
+    role: control-plane
+    labels:
+      "node-role.kubernetes.io/control-plane": ""

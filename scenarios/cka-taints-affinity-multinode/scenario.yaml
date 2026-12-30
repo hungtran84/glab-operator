@@ -1,0 +1,24 @@
+id: cka-taints-affinity-multinode
+title: "Schedule Workloads with Taints, Tolerations & Node Selector"
+exam: CKA
+domain: "Workloads & Scheduling"
+difficulty: intermediate
+estimatedMinutes: 15
+nodes: 2
+ttlSeconds: 7200
+description: |
+  In this 2-node cluster, worker node01 carries a GPU taint and ml-worker in namespace scheduling is stuck Pending. Label node01 and configure tolerations so ml-worker runs on node01.
+nodeConfigs:
+  - name: controlplane
+    role: control-plane
+    labels:
+      "node-role.kubernetes.io/control-plane": ""
+  - name: node01
+    role: worker
+    labels:
+      "role": "worker"
+      "tier": "compute"
+    taints:
+      - key: "workload"
+        value: "gpu"
+        effect: NoSchedule

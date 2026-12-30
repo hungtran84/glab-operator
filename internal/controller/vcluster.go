@@ -10,17 +10,21 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
+	"k8s.io/client-go/tools/clientcmd"
+	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 )
 
 const (
-	// Pinned images for reproducible, minimal GKE Autopilot lab sessions.
-	VClusterImage      = "ghcr.io/loft-sh/vcluster-pro:0.31.0"
-	K8sDistroImage     = "ghcr.io/loft-sh/kubernetes:v1.34.0"
-	LabShellImage      = "alpine/kubectl:1.37.4"
-	VClusterName       = "vcluster"
-	ShellPodName       = "lab-shell"
-	KubeconfigSecret   = "vc-vcluster"
-	VClusterConfigName = "vc-config-vcluster"
+	// Pinned images for reproducible, minimal lab sessions.
+	VClusterImage       = "ghcr.io/loft-sh/vcluster-pro:0.31.0"
+	K8sDistroImage      = "ghcr.io/loft-sh/kubernetes:v1.34.0"
+	LabShellImage       = "alpine/kubectl:1.37.4"
+	VClusterName        = "vcluster"
+	ControlPlaneService = "controlplane"
+	ShellPodName        = "lab-shell"
+	KubeconfigSecret    = "vc-vcluster"
+	LabKubeconfigSecret = "lab-kubeconfig"
+	VClusterConfigName  = "vc-config-vcluster"
 )
 
 func boolPtr(v bool) *bool    { return &v }
@@ -32,11 +36,9 @@ func labNamespace(ns, sessionName, user, scenario string) *corev1.Namespace {
 		ObjectMeta: metav1.ObjectMeta{
 			Name: ns,
 			Labels: map[string]string{
-				"app.kubernetes.io/managed-by": "glab-operator",
-				"lab.glab.io/session":          sessionName,
-				"lab.glab.io/scenario":         scenario,
-				// vCluster control plane requires baseline PSS (runs syncer as UID 0 by default);
-				// user shell and scenario workloads still enforce non-root + RuntimeDefault seccomp.
+				"app.kubernetes.io/managed-by":       "glab-operator",
+				"lab.glab.io/session":                sessionName,
+				"lab.glab.io/scenario":               scenario,
 				"pod-security.kubernetes.io/enforce": "baseline",
 				"pod-security.kubernetes.io/warn":    "restricted",
 				"pod-security.kubernetes.io/audit":   "restricted",
@@ -60,7 +62,7 @@ func labResourceQuota(ns string) *corev1.ResourceQuota {
 				corev1.ResourceRequestsMemory:         resource.MustParse("1Gi"),
 				corev1.ResourceLimitsCPU:              resource.MustParse("2"),
 				corev1.ResourceLimitsMemory:           resource.MustParse("3Gi"),
-				corev1.ResourcePods:                   resource.MustParse("10"),
+				corev1.ResourcePods:                   resource.MustParse("12"),
 				corev1.ResourcePersistentVolumeClaims: resource.MustParse("0"),
 			},
 		},
@@ -78,12 +80,12 @@ func labLimitRange(ns string) *corev1.LimitRange {
 				{
 					Type: corev1.LimitTypeContainer,
 					DefaultRequest: corev1.ResourceList{
-						corev1.ResourceCPU:    resource.MustParse("50m"),
-						corev1.ResourceMemory: resource.MustParse("64Mi"),
+						corev1.ResourceCPU:    resource.MustParse("25m"),
+						corev1.ResourceMemory: resource.MustParse("32Mi"),
 					},
 					Default: corev1.ResourceList{
-						corev1.ResourceCPU:    resource.MustParse("200m"),
-						corev1.ResourceMemory: resource.MustParse("256Mi"),
+						corev1.ResourceCPU:    resource.MustParse("150m"),
+						corev1.ResourceMemory: resource.MustParse("192Mi"),
 					},
 				},
 			},
@@ -109,8 +111,6 @@ func labNetworkPolicy(ns string) *networkingv1.NetworkPolicy {
 				networkingv1.PolicyTypeIngress,
 				networkingv1.PolicyTypeEgress,
 			},
-			// Allow intra-namespace ingress (lab-shell -> vcluster) and glab-platform -> vcluster:8443
-			// so glab-operator can seed scenarios and glab-api can run scenario verification checks.
 			Ingress: []networkingv1.NetworkPolicyIngressRule{
 				{
 					From: []networkingv1.NetworkPolicyPeer{
@@ -133,22 +133,17 @@ func labNetworkPolicy(ns string) *networkingv1.NetworkPolicy {
 				},
 			},
 			Egress: []networkingv1.NetworkPolicyEgressRule{
-				// 1. Intra-namespace communication (shell <-> vcluster <-> scenario pods).
 				{
 					To: []networkingv1.NetworkPolicyPeer{
 						{PodSelector: &metav1.LabelSelector{}},
 					},
 				},
-				// 2. DNS (GKE Autopilot uses Cloud DNS / NodeLocal DNSCache on 169.254.20.10:53).
 				{
 					Ports: []networkingv1.NetworkPolicyPort{
 						{Protocol: &udp, Port: &port53},
 						{Protocol: &tcp, Port: &port53},
 					},
 				},
-				// 3. HTTPS (443) to host K8s API (172.16.0.0/28) and image registries,
-				// while explicitly blocking other pods (10.20.0.0/16), nodes (10.10.0.0/20),
-				// and GCP Metadata Server (169.254.169.254/32).
 				{
 					To: []networkingv1.NetworkPolicyPeer{
 						{
@@ -180,10 +175,6 @@ func vclusterServiceAccount(ns string) *corev1.ServiceAccount {
 	}
 }
 
-// vclusterWorkloadServiceAccount is the host ServiceAccount that vCluster assigns
-// to synced workload pods (for example CoreDNS). The Helm chart creates it by
-// default; without Helm it must be created explicitly, otherwise the syncer
-// fails with: error looking up service account "vc-workload-vcluster".
 func vclusterWorkloadServiceAccount(ns string) *corev1.ServiceAccount {
 	return &corev1.ServiceAccount{
 		ObjectMeta: metav1.ObjectMeta{
@@ -240,6 +231,11 @@ func vclusterRole(ns string) *rbacv1.Role {
 				Resources: []string{"leases"},
 				Verbs:     []string{"create", "delete", "patch", "update", "get", "list", "watch"},
 			},
+			{
+				APIGroups: []string{"networking.k8s.io"},
+				Resources: []string{"networkpolicies"},
+				Verbs:     []string{"create", "delete", "patch", "update", "get", "list", "watch"},
+			},
 		},
 	}
 }
@@ -274,6 +270,8 @@ func vclusterConfigSecret(ns string) *corev1.Secret {
         enabled: true
       controllerManager:
         enabled: true
+      scheduler:
+        enabled: true
   backingStore:
     database:
       embedded:
@@ -296,6 +294,8 @@ func vclusterConfigSecret(ns string) *corev1.Secret {
     bindAddress: "0.0.0.0"
     port: 8443
     extraSANs:
+      - %[4]s
+      - kubernetes-api
       - vcluster.%[2]s.svc
       - vcluster.%[2]s.svc.cluster.local
   statefulSet:
@@ -306,9 +306,21 @@ networking:
   advanced:
     clusterDomain: cluster.local
 sync:
+  fromHost:
+    nodes:
+      enabled: false
   toHost:
     pods:
       enabled: true
+      patches:
+        - path: spec.nodeName
+          expression: '""'
+        - path: spec.nodeSelector
+          expression: 'null'
+        - path: spec.affinity
+          expression: 'null'
+        - path: spec.tolerations
+          expression: 'null'
     services:
       enabled: true
     endpoints:
@@ -319,13 +331,15 @@ sync:
       enabled: true
     secrets:
       enabled: true
+    networkPolicies:
+      enabled: true
     persistentVolumeClaims:
       enabled: false
 exportKubeConfig:
   server: https://%[1]s.%[2]s.svc:443
   secret:
     name: %[3]s
-`, VClusterName, ns, KubeconfigSecret)
+`, VClusterName, ns, KubeconfigSecret, ControlPlaneService)
 
 	return &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{
@@ -364,6 +378,32 @@ func vclusterService(ns string) *corev1.Service {
 				{
 					Name:       "https",
 					Port:       443,
+					TargetPort: intstr.FromInt(8443),
+					Protocol:   corev1.ProtocolTCP,
+				},
+			},
+		},
+	}
+}
+
+// controlPlaneService exposes the virtual API server under a neutral DNS name
+// ("controlplane:6443") for the student shell kubeconfig.
+func controlPlaneService(ns string) *corev1.Service {
+	return &corev1.Service{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      ControlPlaneService,
+			Namespace: ns,
+		},
+		Spec: corev1.ServiceSpec{
+			Type: corev1.ServiceTypeClusterIP,
+			Selector: map[string]string{
+				"app":     "vcluster",
+				"release": VClusterName,
+			},
+			Ports: []corev1.ServicePort{
+				{
+					Name:       "https",
+					Port:       6443,
 					TargetPort: intstr.FromInt(8443),
 					Protocol:   corev1.ProtocolTCP,
 				},
@@ -572,6 +612,58 @@ func vclusterStatefulSet(ns string) *appsv1.StatefulSet {
 	}
 }
 
+
+
+// sanitizedKubeconfigSecret creates a neutral student kubeconfig Secret that hides
+// internal service names, cluster names, and namespaces.
+func sanitizedKubeconfigSecret(ns string, rawKubeconfig []byte) (*corev1.Secret, error) {
+	orig, err := clientcmd.Load(rawKubeconfig)
+	if err != nil {
+		return nil, fmt.Errorf("load kubeconfig: %w", err)
+	}
+
+	cluster := clientcmdapi.NewCluster()
+	cluster.Server = fmt.Sprintf("https://%s:6443", ControlPlaneService)
+	for _, c := range orig.Clusters {
+		cluster.CertificateAuthorityData = c.CertificateAuthorityData
+		cluster.InsecureSkipTLSVerify = c.InsecureSkipTLSVerify
+		break
+	}
+
+	authInfo := clientcmdapi.NewAuthInfo()
+	for _, a := range orig.AuthInfos {
+		authInfo.ClientCertificateData = a.ClientCertificateData
+		authInfo.ClientKeyData = a.ClientKeyData
+		authInfo.Token = a.Token
+		break
+	}
+
+	clean := clientcmdapi.NewConfig()
+	clean.Clusters["kubernetes"] = cluster
+	clean.AuthInfos["kubernetes-admin"] = authInfo
+	clean.Contexts["kubernetes-admin@kubernetes"] = &clientcmdapi.Context{
+		Cluster:  "kubernetes",
+		AuthInfo: "kubernetes-admin",
+	}
+	clean.CurrentContext = "kubernetes-admin@kubernetes"
+
+	encoded, err := clientcmd.Write(*clean)
+	if err != nil {
+		return nil, fmt.Errorf("encode clean kubeconfig: %w", err)
+	}
+
+	return &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      LabKubeconfigSecret,
+			Namespace: ns,
+		},
+		Type: corev1.SecretTypeOpaque,
+		Data: map[string][]byte{
+			"config": encoded,
+		},
+	}, nil
+}
+
 func labShellPod(ns string) *corev1.Pod {
 	mode := int32(0444)
 	return &corev1.Pod{
@@ -584,6 +676,7 @@ func labShellPod(ns string) *corev1.Pod {
 			},
 		},
 		Spec: corev1.PodSpec{
+			Hostname:                      "controlplane",
 			AutomountServiceAccountToken:  boolPtr(false),
 			RestartPolicy:                 corev1.RestartPolicyAlways,
 			TerminationGracePeriodSeconds: int64Ptr(3),
@@ -600,7 +693,7 @@ func labShellPod(ns string) *corev1.Pod {
 					Name: "kubeconfig",
 					VolumeSource: corev1.VolumeSource{
 						Secret: &corev1.SecretVolumeSource{
-							SecretName:  KubeconfigSecret,
+							SecretName:  LabKubeconfigSecret,
 							DefaultMode: &mode,
 							Items: []corev1.KeyToPath{
 								{Key: "config", Path: "config"},
@@ -623,7 +716,11 @@ func labShellPod(ns string) *corev1.Pod {
 					Env: []corev1.EnvVar{
 						{Name: "KUBECONFIG", Value: "/etc/kube/config"},
 						{Name: "HOME", Value: "/tmp"},
-						{Name: "PS1", Value: "glab@vcluster:$ "},
+						{Name: "USER", Value: "student"},
+						{Name: "LOGNAME", Value: "student"},
+						{Name: "HOSTNAME", Value: "controlplane"},
+						{Name: "TERM", Value: "xterm-256color"},
+						{Name: "PS1", Value: "student@controlplane:~$ "},
 					},
 					VolumeMounts: []corev1.VolumeMount{
 						{Name: "kubeconfig", MountPath: "/etc/kube", ReadOnly: true},

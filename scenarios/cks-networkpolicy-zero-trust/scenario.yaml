@@ -1,0 +1,15 @@
+id: cks-networkpolicy-zero-trust
+title: "Implement Zero-Trust Ingress with NetworkPolicies"
+exam: CKS
+domain: "NetworkPolicy"
+difficulty: intermediate
+estimatedMinutes: 15
+nodes: 1
+ttlSeconds: 7200
+description: |
+  Namespace payments currently allows unrestricted ingress to the database pod. Apply a default-deny ingress policy and explicitly permit only frontend pods to reach db on TCP port 5432.
+nodeConfigs:
+  - name: controlplane
+    role: control-plane
+    labels:
+      "node-role.kubernetes.io/control-plane": ""

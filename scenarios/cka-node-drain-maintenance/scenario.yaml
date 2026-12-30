@@ -1,0 +1,23 @@
+id: cka-node-drain-maintenance
+title: "Cordon and Drain a Worker Node for Maintenance"
+exam: CKA
+domain: "Cluster Architecture"
+difficulty: intermediate
+estimatedMinutes: 15
+nodes: 3
+ttlSeconds: 7200
+description: |
+  In this 3-node cluster, node01 is scheduled for maintenance. Safely cordon and drain node01 so all replicas of payments-api move onto node02.
+nodeConfigs:
+  - name: controlplane
+    role: control-plane
+    labels:
+      "node-role.kubernetes.io/control-plane": ""
+  - name: node01
+    role: worker
+    labels:
+      "role": "worker"
+  - name: node02
+    role: worker
+    labels:
+      "role": "worker"
