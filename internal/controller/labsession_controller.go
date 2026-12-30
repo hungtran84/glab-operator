@@ -228,9 +228,10 @@ func (r *LabSessionReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		}
 	}
 
-	// Refresh virtual node heartbeats so node-lifecycle-controller keeps them Ready.
-	if r.SeedFunc == nil {
-		_ = RefreshVirtualNodeHeartbeats(ctx, kubeconfigBytes)
+	// For multi-node virtual-scheduler labs, keep virtual nodes Ready and sync bound pod status.
+	multiNode := IsMultiNodeScenario(session.Spec.Scenario)
+	if multiNode && r.SeedFunc == nil {
+		_ = SyncVirtualPodsAndNodes(ctx, kubeconfigBytes)
 	}
 
 	// Requeue before next TTL or idle deadline.
@@ -238,8 +239,12 @@ func (r *LabSessionReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	if untilIdle := time.Until(idleDeadline); untilIdle < nextCheck {
 		nextCheck = untilIdle
 	}
-	if nextCheck > 20*time.Second {
-		nextCheck = 20 * time.Second
+	if multiNode {
+		if nextCheck > 3*time.Second {
+			nextCheck = 3 * time.Second
+		}
+	} else if nextCheck > 30*time.Second {
+		nextCheck = 30 * time.Second
 	}
 	if nextCheck < 5*time.Second {
 		nextCheck = 5 * time.Second
@@ -257,12 +262,14 @@ func (r *LabSessionReconciler) ensureLabResources(ctx context.Context, session *
 		vclusterWorkloadServiceAccount(ns),
 		vclusterRole(ns),
 		vclusterRoleBinding(ns),
-		vclusterNodeReaderBinding(ns),
-		vclusterConfigSecret(ns),
+		vclusterConfigSecret(ns, IsMultiNodeScenario(session.Spec.Scenario)),
 		vclusterService(ns),
 		controlPlaneService(ns),
 		vclusterHeadlessService(ns),
 		vclusterStatefulSet(ns),
+	}
+	if IsMultiNodeScenario(session.Spec.Scenario) {
+		objects = append(objects, vclusterNodeReaderBinding(ns))
 	}
 	for _, obj := range objects {
 		if err := r.ensureExists(ctx, obj); err != nil {

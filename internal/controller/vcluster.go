@@ -289,8 +289,10 @@ func vclusterRoleBinding(ns string) *rbacv1.RoleBinding {
 	}
 }
 
-func vclusterConfigSecret(ns string) *corev1.Secret {
-	cfg := fmt.Sprintf(`controlPlane:
+func vclusterConfigSecret(ns string, multiNode bool) *corev1.Secret {
+	var cfg string
+	if multiNode {
+		cfg = fmt.Sprintf(`controlPlane:
   distro:
     k8s:
       enabled: true
@@ -299,6 +301,64 @@ func vclusterConfigSecret(ns string) *corev1.Secret {
       controllerManager:
         enabled: true
       scheduler:
+        enabled: true
+  backingStore:
+    database:
+      embedded:
+        enabled: true
+  coredns:
+    enabled: false
+  proxy:
+    bindAddress: "0.0.0.0"
+    port: 8443
+    extraSANs:
+      - %[4]s
+      - kubernetes-api
+      - vcluster.%[2]s.svc
+      - vcluster.%[2]s.svc.cluster.local
+  statefulSet:
+    persistence:
+      volumeClaim:
+        enabled: false
+networking:
+  advanced:
+    clusterDomain: cluster.local
+sync:
+  fromHost:
+    nodes:
+      enabled: true
+      selector:
+        all: false
+        labels:
+          lab.internal/sync-host-nodes: "never"
+  toHost:
+    pods:
+      enabled: false
+    services:
+      enabled: false
+    endpoints:
+      enabled: false
+    endpointSlices:
+      enabled: false
+    configMaps:
+      enabled: false
+    secrets:
+      enabled: false
+    persistentVolumeClaims:
+      enabled: false
+exportKubeConfig:
+  server: https://%[1]s.%[2]s.svc:443
+  secret:
+    name: %[3]s
+`, VClusterName, ns, KubeconfigSecret, ControlPlaneService)
+	} else {
+		cfg = fmt.Sprintf(`controlPlane:
+  distro:
+    k8s:
+      enabled: true
+      apiServer:
+        enabled: true
+      controllerManager:
         enabled: true
   backingStore:
     database:
@@ -338,23 +398,10 @@ networking:
 sync:
   fromHost:
     nodes:
-      enabled: true
-      selector:
-        all: false
-        labels:
-          lab.internal/sync-host-nodes: "never"
+      enabled: false
   toHost:
     pods:
       enabled: true
-      patches:
-        - path: spec.nodeName
-          expression: '""'
-        - path: spec.nodeSelector
-          expression: 'null'
-        - path: spec.affinity
-          expression: 'null'
-        - path: spec.tolerations
-          expression: 'null'
     services:
       enabled: true
     endpoints:
@@ -374,6 +421,7 @@ exportKubeConfig:
   secret:
     name: %[3]s
 `, VClusterName, ns, KubeconfigSecret, ControlPlaneService)
+	}
 
 	return &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{

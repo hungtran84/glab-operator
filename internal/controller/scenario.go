@@ -44,7 +44,20 @@ type nodeTaint struct {
 	Effect string `yaml:"effect"`
 }
 
-// SeedScenario initializes virtual nodes and applies the scenario's multi-document setup.yaml inside the session cluster.
+// IsMultiNodeScenario reports whether the scenario requests 2 or more virtual nodes.
+func IsMultiNodeScenario(scenarioID string) bool {
+	metaRaw, err := scenarios.FS.ReadFile(path.Join(scenarioID, "scenario.yaml"))
+	if err != nil {
+		return false
+	}
+	var sm scenarioMeta
+	if err := yaml.Unmarshal(metaRaw, &sm); err != nil {
+		return false
+	}
+	return sm.Nodes >= 2 || len(sm.NodeConfigs) >= 2
+}
+
+// SeedScenario initializes virtual nodes (for multi-node labs) and applies setup.yaml inside the session cluster.
 func SeedScenario(ctx context.Context, kubeconfigBytes []byte, scenarioID string) error {
 	metaPath := path.Join(scenarioID, "scenario.yaml")
 	metaRaw, err := scenarios.FS.ReadFile(metaPath)
@@ -72,17 +85,11 @@ func SeedScenario(ctx context.Context, kubeconfigBytes []byte, scenarioID string
 		return fmt.Errorf("build clientset: %w", err)
 	}
 
-	// 1. Seed virtual nodes first so the virtual kube-scheduler can schedule CoreDNS and scenario pods.
-	nodeCfgs := sm.NodeConfigs
-	if len(nodeCfgs) == 0 {
-		nodeCfgs = []nodeConfig{{
-			Name:   "controlplane",
-			Role:   "control-plane",
-			Labels: map[string]string{"node-role.kubernetes.io/control-plane": ""},
-		}}
-	}
-	if err := seedVirtualNodes(ctx, clientset, nodeCfgs); err != nil {
-		return err
+	// 1. For multi-node scenarios, seed virtual nodes before workloads so virtual kube-scheduler can place pods.
+	if sm.Nodes >= 2 || len(sm.NodeConfigs) >= 2 {
+		if err := seedVirtualNodes(ctx, clientset, sm.NodeConfigs); err != nil {
+			return err
+		}
 	}
 
 	// 2. Apply all YAML documents in setup.yaml via dynamic client.
@@ -243,9 +250,9 @@ func seedVirtualNodes(ctx context.Context, clientset *kubernetes.Clientset, conf
 	return nil
 }
 
-// RefreshVirtualNodeHeartbeats refreshes LastHeartbeatTime on virtual nodes so
-// the virtual controller-manager keeps them Ready throughout the lab TTL.
-func RefreshVirtualNodeHeartbeats(ctx context.Context, kubeconfigBytes []byte) error {
+// SyncVirtualPodsAndNodes keeps virtual nodes Ready and simulates kubelet pod
+// lifecycle (Running/Ready and fast eviction on drain/delete) for multi-node labs.
+func SyncVirtualPodsAndNodes(ctx context.Context, kubeconfigBytes []byte) error {
 	restCfg, err := clientcmd.RESTConfigFromKubeConfig(kubeconfigBytes)
 	if err != nil {
 		return err
@@ -254,17 +261,71 @@ func RefreshVirtualNodeHeartbeats(ctx context.Context, kubeconfigBytes []byte) e
 	if err != nil {
 		return err
 	}
+
+	now := metav1.NewTime(time.Now().UTC())
 	nodes, err := clientset.CoreV1().Nodes().List(ctx, metav1.ListOptions{})
+	if err == nil {
+		for i := range nodes.Items {
+			n := &nodes.Items[i]
+			for j := range n.Status.Conditions {
+				n.Status.Conditions[j].LastHeartbeatTime = now
+			}
+			_, _ = clientset.CoreV1().Nodes().UpdateStatus(ctx, n, metav1.UpdateOptions{})
+		}
+	}
+
+	pods, err := clientset.CoreV1().Pods(metav1.NamespaceAll).List(ctx, metav1.ListOptions{})
 	if err != nil {
 		return err
 	}
-	now := metav1.NewTime(time.Now().UTC())
-	for i := range nodes.Items {
-		n := &nodes.Items[i]
-		for j := range n.Status.Conditions {
-			n.Status.Conditions[j].LastHeartbeatTime = now
+	zero := int64(0)
+	for i := range pods.Items {
+		p := &pods.Items[i]
+		// Complete pod deletion/eviction immediately (no real kubelet to ack termination).
+		if p.DeletionTimestamp != nil {
+			_ = clientset.CoreV1().Pods(p.Namespace).Delete(ctx, p.Name, metav1.DeleteOptions{
+				GracePeriodSeconds: &zero,
+			})
+			continue
 		}
-		_, _ = clientset.CoreV1().Nodes().UpdateStatus(ctx, n, metav1.UpdateOptions{})
+		// Leave unscheduled pods Pending so real kube-scheduler events remain visible.
+		if p.Spec.NodeName == "" {
+			continue
+		}
+		// Transition bound pods to Running & Ready.
+		if p.Status.Phase == corev1.PodRunning && isPodReady(p) {
+			continue
+		}
+		podIP := fmt.Sprintf("10.244.1.%d", (i%200)+10)
+		hostIP := "10.244.0.10"
+		started := true
+		cStatuses := make([]corev1.ContainerStatus, 0, len(p.Spec.Containers))
+		for _, c := range p.Spec.Containers {
+			cStatuses = append(cStatuses, corev1.ContainerStatus{
+				Name:    c.Name,
+				Image:   c.Image,
+				Ready:   true,
+				Started: &started,
+				State: corev1.ContainerState{
+					Running: &corev1.ContainerStateRunning{StartedAt: now},
+				},
+			})
+		}
+		p.Status = corev1.PodStatus{
+			Phase:     corev1.PodRunning,
+			HostIP:    hostIP,
+			PodIP:     podIP,
+			PodIPs:    []corev1.PodIP{{IP: podIP}},
+			StartTime: &now,
+			Conditions: []corev1.PodCondition{
+				{Type: corev1.PodInitialized, Status: corev1.ConditionTrue, LastTransitionTime: now},
+				{Type: corev1.PodReady, Status: corev1.ConditionTrue, LastTransitionTime: now},
+				{Type: corev1.ContainersReady, Status: corev1.ConditionTrue, LastTransitionTime: now},
+				{Type: corev1.PodScheduled, Status: corev1.ConditionTrue, LastTransitionTime: now},
+			},
+			ContainerStatuses: cStatuses,
+		}
+		_, _ = clientset.CoreV1().Pods(p.Namespace).UpdateStatus(ctx, p, metav1.UpdateOptions{})
 	}
 	return nil
 }
