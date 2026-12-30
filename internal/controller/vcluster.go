@@ -1,0 +1,605 @@
+package controller
+
+import (
+	"fmt"
+
+	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/intstr"
+)
+
+const (
+	// Pinned images for reproducible, minimal GKE Autopilot lab sessions.
+	VClusterImage      = "ghcr.io/loft-sh/vcluster-pro:0.31.0"
+	K8sDistroImage     = "ghcr.io/loft-sh/kubernetes:v1.34.0"
+	LabShellImage      = "alpine/kubectl:1.37.4"
+	VClusterName       = "vcluster"
+	ShellPodName       = "lab-shell"
+	KubeconfigSecret   = "vc-vcluster"
+	VClusterConfigName = "vc-config-vcluster"
+)
+
+func boolPtr(v bool) *bool    { return &v }
+func int32Ptr(v int32) *int32 { return &v }
+func int64Ptr(v int64) *int64 { return &v }
+
+func labNamespace(ns, sessionName, user, scenario string) *corev1.Namespace {
+	return &corev1.Namespace{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: ns,
+			Labels: map[string]string{
+				"app.kubernetes.io/managed-by": "glab-operator",
+				"lab.glab.io/session":          sessionName,
+				"lab.glab.io/scenario":         scenario,
+				// vCluster control plane requires baseline PSS (runs syncer as UID 0 by default);
+				// user shell and scenario workloads still enforce non-root + RuntimeDefault seccomp.
+				"pod-security.kubernetes.io/enforce": "baseline",
+				"pod-security.kubernetes.io/warn":    "restricted",
+				"pod-security.kubernetes.io/audit":   "restricted",
+			},
+			Annotations: map[string]string{
+				"lab.glab.io/user": user,
+			},
+		},
+	}
+}
+
+func labResourceQuota(ns string) *corev1.ResourceQuota {
+	return &corev1.ResourceQuota{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "lab-quota",
+			Namespace: ns,
+		},
+		Spec: corev1.ResourceQuotaSpec{
+			Hard: corev1.ResourceList{
+				corev1.ResourceRequestsCPU:            resource.MustParse("600m"),
+				corev1.ResourceRequestsMemory:         resource.MustParse("1Gi"),
+				corev1.ResourceLimitsCPU:              resource.MustParse("2"),
+				corev1.ResourceLimitsMemory:           resource.MustParse("2Gi"),
+				corev1.ResourcePods:                   resource.MustParse("10"),
+				corev1.ResourcePersistentVolumeClaims: resource.MustParse("0"),
+			},
+		},
+	}
+}
+
+func labLimitRange(ns string) *corev1.LimitRange {
+	return &corev1.LimitRange{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "lab-limits",
+			Namespace: ns,
+		},
+		Spec: corev1.LimitRangeSpec{
+			Limits: []corev1.LimitRangeItem{
+				{
+					Type: corev1.LimitTypeContainer,
+					DefaultRequest: corev1.ResourceList{
+						corev1.ResourceCPU:    resource.MustParse("50m"),
+						corev1.ResourceMemory: resource.MustParse("64Mi"),
+					},
+					Default: corev1.ResourceList{
+						corev1.ResourceCPU:    resource.MustParse("200m"),
+						corev1.ResourceMemory: resource.MustParse("256Mi"),
+					},
+				},
+			},
+		},
+	}
+}
+
+func labNetworkPolicy(ns string) *networkingv1.NetworkPolicy {
+	tcp := corev1.ProtocolTCP
+	udp := corev1.ProtocolUDP
+	port53 := intstr.FromInt(53)
+	port443 := intstr.FromInt(443)
+
+	return &networkingv1.NetworkPolicy{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "lab-isolation",
+			Namespace: ns,
+		},
+		Spec: networkingv1.NetworkPolicySpec{
+			PodSelector: metav1.LabelSelector{},
+			PolicyTypes: []networkingv1.PolicyType{
+				networkingv1.PolicyTypeIngress,
+				networkingv1.PolicyTypeEgress,
+			},
+			// Allow only intra-namespace ingress (e.g. lab-shell -> vcluster:443).
+			Ingress: []networkingv1.NetworkPolicyIngressRule{
+				{
+					From: []networkingv1.NetworkPolicyPeer{
+						{PodSelector: &metav1.LabelSelector{}},
+					},
+				},
+			},
+			Egress: []networkingv1.NetworkPolicyEgressRule{
+				// 1. Intra-namespace communication (shell <-> vcluster <-> scenario pods).
+				{
+					To: []networkingv1.NetworkPolicyPeer{
+						{PodSelector: &metav1.LabelSelector{}},
+					},
+				},
+				// 2. DNS to kube-system.
+				{
+					To: []networkingv1.NetworkPolicyPeer{
+						{
+							NamespaceSelector: &metav1.LabelSelector{
+								MatchLabels: map[string]string{
+									"kubernetes.io/metadata.name": "kube-system",
+								},
+							},
+						},
+					},
+					Ports: []networkingv1.NetworkPolicyPort{
+						{Protocol: &udp, Port: &port53},
+						{Protocol: &tcp, Port: &port53},
+					},
+				},
+				// 3. HTTPS (443) to host K8s API (172.16.0.0/28) and image registries,
+				// while explicitly blocking other pods (10.20.0.0/16), nodes (10.10.0.0/20),
+				// and GCP Metadata Server (169.254.169.254/32).
+				{
+					To: []networkingv1.NetworkPolicyPeer{
+						{
+							IPBlock: &networkingv1.IPBlock{
+								CIDR: "0.0.0.0/0",
+								Except: []string{
+									"10.10.0.0/20",
+									"10.20.0.0/16",
+									"169.254.169.254/32",
+								},
+							},
+						},
+					},
+					Ports: []networkingv1.NetworkPolicyPort{
+						{Protocol: &tcp, Port: &port443},
+					},
+				},
+			},
+		},
+	}
+}
+
+func vclusterServiceAccount(ns string) *corev1.ServiceAccount {
+	return &corev1.ServiceAccount{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "vc-" + VClusterName,
+			Namespace: ns,
+		},
+	}
+}
+
+func vclusterRole(ns string) *rbacv1.Role {
+	return &rbacv1.Role{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "vc-" + VClusterName,
+			Namespace: ns,
+		},
+		Rules: []rbacv1.PolicyRule{
+			{
+				APIGroups: []string{""},
+				Resources: []string{"configmaps", "secrets", "services", "pods", "pods/attach", "pods/portforward", "pods/exec", "persistentvolumeclaims"},
+				Verbs:     []string{"create", "delete", "patch", "update", "get", "list", "watch"},
+			},
+			{
+				APIGroups: []string{""},
+				Resources: []string{"pods/status", "pods/ephemeralcontainers"},
+				Verbs:     []string{"patch", "update"},
+			},
+			{
+				APIGroups: []string{"apps"},
+				Resources: []string{"statefulsets", "replicasets", "deployments"},
+				Verbs:     []string{"get", "list", "watch"},
+			},
+			{
+				APIGroups: []string{""},
+				Resources: []string{"endpoints", "pods/log"},
+				Verbs:     []string{"get", "list", "watch"},
+			},
+			{
+				APIGroups: []string{""},
+				Resources: []string{"endpoints"},
+				Verbs:     []string{"create", "delete", "patch", "update"},
+			},
+			{
+				APIGroups: []string{""},
+				Resources: []string{"events"},
+				Verbs:     []string{"create", "get", "list", "watch"},
+			},
+			{
+				APIGroups: []string{"discovery.k8s.io"},
+				Resources: []string{"endpointslices"},
+				Verbs:     []string{"create", "delete", "patch", "update", "get", "list", "watch"},
+			},
+			{
+				APIGroups: []string{"coordination.k8s.io"},
+				Resources: []string{"leases"},
+				Verbs:     []string{"create", "delete", "patch", "update", "get", "list", "watch"},
+			},
+		},
+	}
+}
+
+func vclusterRoleBinding(ns string) *rbacv1.RoleBinding {
+	return &rbacv1.RoleBinding{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "vc-" + VClusterName,
+			Namespace: ns,
+		},
+		Subjects: []rbacv1.Subject{
+			{
+				Kind:      "ServiceAccount",
+				Name:      "vc-" + VClusterName,
+				Namespace: ns,
+			},
+		},
+		RoleRef: rbacv1.RoleRef{
+			APIGroup: "rbac.authorization.k8s.io",
+			Kind:     "Role",
+			Name:     "vc-" + VClusterName,
+		},
+	}
+}
+
+func vclusterConfigSecret(ns string) *corev1.Secret {
+	cfg := fmt.Sprintf(`controlPlane:
+  distro:
+    k8s:
+      enabled: true
+  backingStore:
+    database:
+      embedded:
+        enabled: true
+  coredns:
+    enabled: false
+  statefulSet:
+    persistence:
+      volumeClaim:
+        enabled: false
+sync:
+  toHost:
+    pods:
+      enabled: true
+    services:
+      enabled: true
+    endpoints:
+      enabled: true
+    endpointSlices:
+      enabled: true
+    configMaps:
+      enabled: true
+    secrets:
+      enabled: true
+    persistentVolumeClaims:
+      enabled: false
+exportKubeConfig:
+  server: https://%s.%s.svc:443
+  secret:
+    name: %s
+`, VClusterName, ns, KubeconfigSecret)
+
+	return &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      VClusterConfigName,
+			Namespace: ns,
+			Labels: map[string]string{
+				"app":     "vcluster",
+				"release": VClusterName,
+			},
+		},
+		Type: corev1.SecretTypeOpaque,
+		StringData: map[string]string{
+			"config.yaml": cfg,
+		},
+	}
+}
+
+func vclusterService(ns string) *corev1.Service {
+	return &corev1.Service{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      VClusterName,
+			Namespace: ns,
+			Labels: map[string]string{
+				"app":                      "vcluster",
+				"release":                  VClusterName,
+				"vcluster.loft.sh/service": "true",
+			},
+		},
+		Spec: corev1.ServiceSpec{
+			Type: corev1.ServiceTypeClusterIP,
+			Selector: map[string]string{
+				"app":     "vcluster",
+				"release": VClusterName,
+			},
+			Ports: []corev1.ServicePort{
+				{
+					Name:       "https",
+					Port:       443,
+					TargetPort: intstr.FromInt(8443),
+					Protocol:   corev1.ProtocolTCP,
+				},
+			},
+		},
+	}
+}
+
+func vclusterHeadlessService(ns string) *corev1.Service {
+	return &corev1.Service{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      VClusterName + "-headless",
+			Namespace: ns,
+			Labels: map[string]string{
+				"app":     "vcluster",
+				"release": VClusterName,
+			},
+		},
+		Spec: corev1.ServiceSpec{
+			ClusterIP: corev1.ClusterIPNone,
+			Selector: map[string]string{
+				"app":     "vcluster",
+				"release": VClusterName,
+			},
+			Ports: []corev1.ServicePort{
+				{
+					Name:       "https",
+					Port:       443,
+					TargetPort: intstr.FromInt(8443),
+					Protocol:   corev1.ProtocolTCP,
+				},
+			},
+		},
+	}
+}
+
+func vclusterStatefulSet(ns string) *appsv1.StatefulSet {
+	labels := map[string]string{
+		"app":     "vcluster",
+		"release": VClusterName,
+	}
+
+	return &appsv1.StatefulSet{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      VClusterName,
+			Namespace: ns,
+			Labels:    labels,
+		},
+		Spec: appsv1.StatefulSetSpec{
+			Replicas:            int32Ptr(1),
+			ServiceName:         VClusterName + "-headless",
+			PodManagementPolicy: appsv1.ParallelPodManagement,
+			Selector: &metav1.LabelSelector{
+				MatchLabels: labels,
+			},
+			Template: corev1.PodTemplateSpec{
+				ObjectMeta: metav1.ObjectMeta{
+					Labels: labels,
+				},
+				Spec: corev1.PodSpec{
+					ServiceAccountName:            "vc-" + VClusterName,
+					TerminationGracePeriodSeconds: int64Ptr(15),
+					SecurityContext: &corev1.PodSecurityContext{
+						SeccompProfile: &corev1.SeccompProfile{
+							Type: corev1.SeccompProfileTypeRuntimeDefault,
+						},
+					},
+					Volumes: []corev1.Volume{
+						{Name: "data", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}},
+						{Name: "binaries", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}},
+						{Name: "certs", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}},
+						{Name: "helm-cache", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}},
+						{Name: "tmp", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}},
+						{
+							Name: "vcluster-config",
+							VolumeSource: corev1.VolumeSource{
+								Secret: &corev1.SecretVolumeSource{
+									SecretName: VClusterConfigName,
+								},
+							},
+						},
+					},
+					InitContainers: []corev1.Container{
+						{
+							Name:    "kubernetes",
+							Image:   K8sDistroImage,
+							Command: []string{"cp"},
+							Args:    []string{"-r", "/kubernetes/.", "/binaries/"},
+							VolumeMounts: []corev1.VolumeMount{
+								{Name: "binaries", MountPath: "/binaries"},
+							},
+							Resources: corev1.ResourceRequirements{
+								Requests: corev1.ResourceList{
+									corev1.ResourceCPU:    resource.MustParse("50m"),
+									corev1.ResourceMemory: resource.MustParse("64Mi"),
+								},
+								Limits: corev1.ResourceList{
+									corev1.ResourceCPU:    resource.MustParse("200m"),
+									corev1.ResourceMemory: resource.MustParse("256Mi"),
+								},
+							},
+							SecurityContext: &corev1.SecurityContext{
+								AllowPrivilegeEscalation: boolPtr(false),
+								Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
+							},
+						},
+					},
+					Containers: []corev1.Container{
+						{
+							Name:  "syncer",
+							Image: VClusterImage,
+							Env: []corev1.EnvVar{
+								{Name: "VCLUSTER_NAME", Value: VClusterName},
+								{Name: "LOFT_LOG_ENCODING", Value: "console"},
+								{
+									Name: "POD_NAME",
+									ValueFrom: &corev1.EnvVarSource{
+										FieldRef: &corev1.ObjectFieldSelector{FieldPath: "metadata.name"},
+									},
+								},
+								{
+									Name: "POD_IP",
+									ValueFrom: &corev1.EnvVarSource{
+										FieldRef: &corev1.ObjectFieldSelector{FieldPath: "status.podIP"},
+									},
+								},
+								{
+									Name: "NODE_NAME",
+									ValueFrom: &corev1.EnvVarSource{
+										FieldRef: &corev1.ObjectFieldSelector{FieldPath: "spec.nodeName"},
+									},
+								},
+								{
+									Name: "NODE_IP",
+									ValueFrom: &corev1.EnvVarSource{
+										FieldRef: &corev1.ObjectFieldSelector{FieldPath: "status.hostIP"},
+									},
+								},
+							},
+							VolumeMounts: []corev1.VolumeMount{
+								{Name: "data", MountPath: "/data"},
+								{Name: "binaries", MountPath: "/binaries"},
+								{Name: "certs", MountPath: "/pki"},
+								{Name: "helm-cache", MountPath: "/.cache/helm"},
+								{Name: "vcluster-config", MountPath: "/var/lib/vcluster"},
+								{Name: "tmp", MountPath: "/tmp"},
+							},
+							Resources: corev1.ResourceRequirements{
+								Requests: corev1.ResourceList{
+									corev1.ResourceCPU:    resource.MustParse("100m"),
+									corev1.ResourceMemory: resource.MustParse("256Mi"),
+								},
+								Limits: corev1.ResourceList{
+									corev1.ResourceCPU:    resource.MustParse("500m"),
+									corev1.ResourceMemory: resource.MustParse("768Mi"),
+								},
+							},
+							SecurityContext: &corev1.SecurityContext{
+								AllowPrivilegeEscalation: boolPtr(false),
+								RunAsUser:                int64Ptr(0),
+								RunAsGroup:               int64Ptr(0),
+								Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
+							},
+							StartupProbe: &corev1.Probe{
+								ProbeHandler: corev1.ProbeHandler{
+									HTTPGet: &corev1.HTTPGetAction{
+										Path:   "/readyz",
+										Port:   intstr.FromInt(8443),
+										Scheme: corev1.URISchemeHTTPS,
+									},
+								},
+								PeriodSeconds:    5,
+								TimeoutSeconds:   3,
+								FailureThreshold: 36,
+							},
+							ReadinessProbe: &corev1.Probe{
+								ProbeHandler: corev1.ProbeHandler{
+									HTTPGet: &corev1.HTTPGetAction{
+										Path:   "/readyz",
+										Port:   intstr.FromInt(8443),
+										Scheme: corev1.URISchemeHTTPS,
+									},
+								},
+								PeriodSeconds:    5,
+								TimeoutSeconds:   3,
+								FailureThreshold: 6,
+							},
+							LivenessProbe: &corev1.Probe{
+								ProbeHandler: corev1.ProbeHandler{
+									HTTPGet: &corev1.HTTPGetAction{
+										Path:   "/healthz",
+										Port:   intstr.FromInt(8443),
+										Scheme: corev1.URISchemeHTTPS,
+									},
+								},
+								InitialDelaySeconds: 30,
+								PeriodSeconds:       10,
+								TimeoutSeconds:      3,
+								FailureThreshold:    6,
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+}
+
+func labShellPod(ns string) *corev1.Pod {
+	mode := int32(0444)
+	return &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      ShellPodName,
+			Namespace: ns,
+			Labels: map[string]string{
+				"app":                   "lab-shell",
+				"lab.glab.io/component": "shell",
+			},
+		},
+		Spec: corev1.PodSpec{
+			AutomountServiceAccountToken: boolPtr(false),
+			RestartPolicy:                corev1.RestartPolicyAlways,
+			SecurityContext: &corev1.PodSecurityContext{
+				RunAsNonRoot: boolPtr(true),
+				RunAsUser:    int64Ptr(1000),
+				RunAsGroup:   int64Ptr(1000),
+				SeccompProfile: &corev1.SeccompProfile{
+					Type: corev1.SeccompProfileTypeRuntimeDefault,
+				},
+			},
+			Volumes: []corev1.Volume{
+				{
+					Name: "kubeconfig",
+					VolumeSource: corev1.VolumeSource{
+						Secret: &corev1.SecretVolumeSource{
+							SecretName:  KubeconfigSecret,
+							DefaultMode: &mode,
+							Items: []corev1.KeyToPath{
+								{Key: "config", Path: "config"},
+							},
+						},
+					},
+				},
+				{
+					Name: "tmp",
+					VolumeSource: corev1.VolumeSource{
+						EmptyDir: &corev1.EmptyDirVolumeSource{},
+					},
+				},
+			},
+			Containers: []corev1.Container{
+				{
+					Name:    "shell",
+					Image:   LabShellImage,
+					Command: []string{"/bin/sh", "-c", "exec sleep infinity"},
+					Env: []corev1.EnvVar{
+						{Name: "KUBECONFIG", Value: "/etc/kube/config"},
+						{Name: "HOME", Value: "/tmp"},
+						{Name: "PS1", Value: "glab@vcluster:$ "},
+					},
+					VolumeMounts: []corev1.VolumeMount{
+						{Name: "kubeconfig", MountPath: "/etc/kube", ReadOnly: true},
+						{Name: "tmp", MountPath: "/tmp"},
+					},
+					Resources: corev1.ResourceRequirements{
+						Requests: corev1.ResourceList{
+							corev1.ResourceCPU:    resource.MustParse("50m"),
+							corev1.ResourceMemory: resource.MustParse("64Mi"),
+						},
+						Limits: corev1.ResourceList{
+							corev1.ResourceCPU:    resource.MustParse("200m"),
+							corev1.ResourceMemory: resource.MustParse("256Mi"),
+						},
+					},
+					SecurityContext: &corev1.SecurityContext{
+						AllowPrivilegeEscalation: boolPtr(false),
+						ReadOnlyRootFilesystem:   boolPtr(true),
+						Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
+					},
+				},
+			},
+		},
+	}
+}

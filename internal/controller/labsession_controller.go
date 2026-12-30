@@ -1,0 +1,300 @@
+package controller
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"time"
+
+	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
+	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+	"sigs.k8s.io/controller-runtime/pkg/log"
+
+	labv1alpha1 "github.com/hungtran84/glab-operator/api/v1alpha1"
+)
+
+const (
+	FinalizerName          = "lab.glab.io/cleanup"
+	DefaultTTLSeconds      = int32(7200)
+	DefaultIdleTimeoutSecs = int32(1800)
+)
+
+// LabSessionReconciler reconciles a LabSession object.
+type LabSessionReconciler struct {
+	client.Client
+	Scheme *runtime.Scheme
+	// SeedFunc allows overriding vCluster scenario seeding in unit tests.
+	SeedFunc func(ctx context.Context, kubeconfig []byte, scenario string) error
+}
+
+// Reconcile drives a LabSession through Provisioning -> Ready -> Expired/Deleting.
+func (r *LabSessionReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
+	logger := log.FromContext(ctx)
+
+	var session labv1alpha1.LabSession
+	if err := r.Get(ctx, req.NamespacedName, &session); err != nil {
+		if apierrors.IsNotFound(err) {
+			return ctrl.Result{}, nil
+		}
+		return ctrl.Result{}, err
+	}
+
+	labNS := sessionNamespaceName(session.Name)
+
+	// Handle deletion via finalizer: remove the per-session namespace first.
+	if !session.DeletionTimestamp.IsZero() {
+		if controllerutil.ContainsFinalizer(&session, FinalizerName) {
+			logger.Info("cleaning up lab session namespace", "session", session.Name, "namespace", labNS)
+			var ns corev1.Namespace
+			err := r.Get(ctx, types.NamespacedName{Name: labNS}, &ns)
+			if err == nil {
+				if ns.DeletionTimestamp.IsZero() {
+					if delErr := r.Delete(ctx, &ns); delErr != nil && !apierrors.IsNotFound(delErr) {
+						return ctrl.Result{}, delErr
+					}
+				}
+				return ctrl.Result{RequeueAfter: 5 * time.Second}, nil
+			}
+			if !apierrors.IsNotFound(err) {
+				return ctrl.Result{}, err
+			}
+
+			controllerutil.RemoveFinalizer(&session, FinalizerName)
+			if err := r.Update(ctx, &session); err != nil {
+				return ctrl.Result{}, err
+			}
+		}
+		return ctrl.Result{}, nil
+	}
+
+	// Ensure finalizer is attached before creating any host resources.
+	if !controllerutil.ContainsFinalizer(&session, FinalizerName) {
+		controllerutil.AddFinalizer(&session, FinalizerName)
+		if err := r.Update(ctx, &session); err != nil {
+			return ctrl.Result{}, err
+		}
+		return ctrl.Result{Requeue: true}, nil
+	}
+
+	now := time.Now().UTC()
+	ttl := session.Spec.TTLSeconds
+	if ttl <= 0 {
+		ttl = DefaultTTLSeconds
+	}
+	idleSecs := session.Spec.IdleTimeoutSeconds
+	if idleSecs <= 0 {
+		idleSecs = DefaultIdleTimeoutSecs
+	}
+
+	// Initialize status timestamps and namespace on first reconcile.
+	statusChanged := false
+	if session.Status.Namespace == "" {
+		session.Status.Namespace = labNS
+		session.Status.VClusterName = VClusterName
+		session.Status.ShellPodName = ShellPodName
+		session.Status.KubeconfigSecretRef = KubeconfigSecret
+		statusChanged = true
+	}
+	if session.Status.ExpiresAt == nil {
+		exp := metav1.NewTime(session.CreationTimestamp.Time.Add(time.Duration(ttl) * time.Second))
+		if session.CreationTimestamp.IsZero() {
+			exp = metav1.NewTime(now.Add(time.Duration(ttl) * time.Second))
+		}
+		session.Status.ExpiresAt = &exp
+		statusChanged = true
+	}
+	if session.Status.LastActivityAt == nil {
+		act := metav1.NewTime(now)
+		session.Status.LastActivityAt = &act
+		statusChanged = true
+	}
+	if session.Status.Phase == "" || session.Status.Phase == labv1alpha1.PhasePending {
+		session.Status.Phase = labv1alpha1.PhaseProvisioning
+		session.Status.Message = "Creating isolated namespace and vCluster"
+		statusChanged = true
+	}
+	if statusChanged {
+		if err := r.Status().Update(ctx, &session); err != nil {
+			return ctrl.Result{}, err
+		}
+	}
+
+	// Enforce TTL and idle timeout.
+	idleDeadline := session.Status.LastActivityAt.Time.Add(time.Duration(idleSecs) * time.Second)
+	if now.After(session.Status.ExpiresAt.Time) || now.After(idleDeadline) {
+		reason := "Lab session TTL expired"
+		if now.After(idleDeadline) && !now.After(session.Status.ExpiresAt.Time) {
+			reason = "Lab session idle timeout reached"
+		}
+		logger.Info("expiring lab session", "session", session.Name, "reason", reason)
+		session.Status.Phase = labv1alpha1.PhaseExpired
+		session.Status.Message = reason
+		_ = r.Status().Update(ctx, &session)
+		if err := r.Delete(ctx, &session); err != nil && !apierrors.IsNotFound(err) {
+			return ctrl.Result{}, err
+		}
+		return ctrl.Result{}, nil
+	}
+
+	// Ensure namespace, quota, limitrange, networkpolicy, and vCluster resources.
+	if err := r.ensureLabResources(ctx, &session, labNS); err != nil {
+		logger.Error(err, "failed to ensure lab resources", "session", session.Name)
+		session.Status.Phase = labv1alpha1.PhaseFailed
+		session.Status.Message = fmt.Sprintf("Failed to provision resources: %v", err)
+		_ = r.Status().Update(ctx, &session)
+		return ctrl.Result{RequeueAfter: 10 * time.Second}, nil
+	}
+
+	// Check vCluster StatefulSet readiness.
+	var sts appsv1.StatefulSet
+	if err := r.Get(ctx, types.NamespacedName{Namespace: labNS, Name: VClusterName}, &sts); err != nil {
+		return ctrl.Result{RequeueAfter: 5 * time.Second}, nil
+	}
+	if sts.Status.ReadyReplicas < 1 {
+		return ctrl.Result{RequeueAfter: 5 * time.Second}, nil
+	}
+
+	// Wait for vCluster to export kubeconfig Secret.
+	var kubeSecret corev1.Secret
+	if err := r.Get(ctx, types.NamespacedName{Namespace: labNS, Name: KubeconfigSecret}, &kubeSecret); err != nil {
+		if apierrors.IsNotFound(err) {
+			return ctrl.Result{RequeueAfter: 5 * time.Second}, nil
+		}
+		return ctrl.Result{}, err
+	}
+	kubeconfigBytes := kubeSecret.Data["config"]
+	if len(kubeconfigBytes) == 0 {
+		return ctrl.Result{RequeueAfter: 5 * time.Second}, nil
+	}
+
+	// Seed scenario workload once inside the vCluster.
+	if !session.Status.ScenarioSeeded {
+		seedFn := r.SeedFunc
+		if seedFn == nil {
+			seedFn = SeedScenario
+		}
+		if err := seedFn(ctx, kubeconfigBytes, session.Spec.Scenario); err != nil {
+			logger.Error(err, "scenario seeding retry", "session", session.Name, "scenario", session.Spec.Scenario)
+			session.Status.Message = fmt.Sprintf("Waiting to seed scenario: %v", err)
+			_ = r.Status().Update(ctx, &session)
+			return ctrl.Result{RequeueAfter: 5 * time.Second}, nil
+		}
+		session.Status.ScenarioSeeded = true
+		session.Status.Message = "Scenario seeded, starting shell pod"
+		if err := r.Status().Update(ctx, &session); err != nil {
+			return ctrl.Result{}, err
+		}
+	}
+
+	// Ensure lab-shell pod exists and is Ready.
+	if err := r.ensureExists(ctx, labShellPod(labNS)); err != nil {
+		return ctrl.Result{}, err
+	}
+	var shellPod corev1.Pod
+	if err := r.Get(ctx, types.NamespacedName{Namespace: labNS, Name: ShellPodName}, &shellPod); err != nil {
+		return ctrl.Result{RequeueAfter: 5 * time.Second}, nil
+	}
+	if !isPodReady(&shellPod) {
+		return ctrl.Result{RequeueAfter: 5 * time.Second}, nil
+	}
+
+	// Mark Ready.
+	if session.Status.Phase != labv1alpha1.PhaseReady {
+		session.Status.Phase = labv1alpha1.PhaseReady
+		session.Status.Message = "vCluster and terminal shell ready"
+		if err := r.Status().Update(ctx, &session); err != nil {
+			return ctrl.Result{}, err
+		}
+	}
+
+	// Requeue before next TTL or idle deadline.
+	nextCheck := time.Until(session.Status.ExpiresAt.Time)
+	if untilIdle := time.Until(idleDeadline); untilIdle < nextCheck {
+		nextCheck = untilIdle
+	}
+	if nextCheck > 1*time.Minute {
+		nextCheck = 1 * time.Minute
+	}
+	if nextCheck < 5*time.Second {
+		nextCheck = 5 * time.Second
+	}
+	return ctrl.Result{RequeueAfter: nextCheck}, nil
+}
+
+func (r *LabSessionReconciler) ensureLabResources(ctx context.Context, session *labv1alpha1.LabSession, ns string) error {
+	objects := []client.Object{
+		labNamespace(ns, session.Name, session.Spec.User, session.Spec.Scenario),
+		labResourceQuota(ns),
+		labLimitRange(ns),
+		labNetworkPolicy(ns),
+		vclusterServiceAccount(ns),
+		vclusterRole(ns),
+		vclusterRoleBinding(ns),
+		vclusterConfigSecret(ns),
+		vclusterService(ns),
+		vclusterHeadlessService(ns),
+		vclusterStatefulSet(ns),
+	}
+	for _, obj := range objects {
+		if err := r.ensureExists(ctx, obj); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (r *LabSessionReconciler) ensureExists(ctx context.Context, obj client.Object) error {
+	err := r.Create(ctx, obj)
+	if err != nil && !apierrors.IsAlreadyExists(err) {
+		return err
+	}
+	return nil
+}
+
+func isPodReady(pod *corev1.Pod) bool {
+	if pod.Status.Phase != corev1.PodRunning {
+		return false
+	}
+	for _, c := range pod.Status.Conditions {
+		if c.Type == corev1.PodReady && c.Status == corev1.ConditionTrue {
+			return true
+		}
+	}
+	return false
+}
+
+func sessionNamespaceName(sessionName string) string {
+	clean := strings.ToLower(sessionName)
+	if strings.HasPrefix(clean, "lab-") {
+		if len(clean) > 48 {
+			return clean[:48]
+		}
+		return clean
+	}
+	name := "lab-" + clean
+	if len(name) > 48 {
+		return name[:48]
+	}
+	return name
+}
+
+// SetupWithManager sets up the controller with the Manager.
+func (r *LabSessionReconciler) SetupWithManager(mgr ctrl.Manager) error {
+	return ctrl.NewControllerManagedBy(mgr).
+		For(&labv1alpha1.LabSession{}).
+		Complete(r)
+}
+
+var (
+	_ = rbacv1.Role{}
+	_ = networkingv1.NetworkPolicy{}
+)

@@ -1,0 +1,15 @@
+id: k8s-crashloop-debug
+title: Debug a CrashLoopBackOff Pod
+difficulty: beginner
+ttlSeconds: 7200
+runtime: vcluster
+description: |
+  A web-app Deployment in the default namespace is stuck in CrashLoopBackOff.
+  Inspect the pod logs, find the misconfigured environment variable, and fix the Deployment so the pod stays Running and Ready.
+verify:
+  namespace: default
+  deployment: web-app
+  expectedEnv:
+    name: APP_MODE
+    value: production
+  minAvailableReplicas: 1

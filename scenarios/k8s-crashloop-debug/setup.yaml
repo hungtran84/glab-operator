@@ -1,0 +1,60 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web-app
+  namespace: default
+  labels:
+    app: web-app
+    lab.glab.io/scenario: k8s-crashloop-debug
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: web-app
+  template:
+    metadata:
+      labels:
+        app: web-app
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: web-app
+          image: busybox:1.36
+          command:
+            - /bin/sh
+            - -c
+            - |
+              if [ "$APP_MODE" != "production" ]; then
+                echo "FATAL: invalid APP_MODE='${APP_MODE}', expected APP_MODE=production" >&2
+                exit 1
+              fi
+              echo "web-app started in production mode"
+              exec sleep infinity
+          env:
+            - name: APP_MODE
+              value: broken
+          readinessProbe:
+            exec:
+              command:
+                - /bin/sh
+                - -c
+                - '[ "$APP_MODE" = "production" ]'
+            initialDelaySeconds: 2
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 100m
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
