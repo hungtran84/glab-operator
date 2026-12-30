@@ -67,6 +67,9 @@ func (r *LabSessionReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 				return ctrl.Result{}, err
 			}
 
+			crb := &rbacv1.ClusterRoleBinding{ObjectMeta: metav1.ObjectMeta{Name: vclusterNodeReaderBindingName(labNS)}}
+			_ = r.Delete(ctx, crb)
+
 			controllerutil.RemoveFinalizer(&session, FinalizerName)
 			if err := r.Update(ctx, &session); err != nil {
 				return ctrl.Result{}, err
@@ -254,6 +257,7 @@ func (r *LabSessionReconciler) ensureLabResources(ctx context.Context, session *
 		vclusterWorkloadServiceAccount(ns),
 		vclusterRole(ns),
 		vclusterRoleBinding(ns),
+		vclusterNodeReaderBinding(ns),
 		vclusterConfigSecret(ns),
 		vclusterService(ns),
 		controlPlaneService(ns),

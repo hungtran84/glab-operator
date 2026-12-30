@@ -240,6 +240,34 @@ func vclusterRole(ns string) *rbacv1.Role {
 	}
 }
 
+func vclusterNodeReaderBindingName(ns string) string {
+	return "vc-nodes-" + ns
+}
+
+func vclusterNodeReaderBinding(ns string) *rbacv1.ClusterRoleBinding {
+	return &rbacv1.ClusterRoleBinding{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: vclusterNodeReaderBindingName(ns),
+			Labels: map[string]string{
+				"app.kubernetes.io/managed-by": "glab-operator",
+				"lab.glab.io/namespace":        ns,
+			},
+		},
+		Subjects: []rbacv1.Subject{
+			{
+				Kind:      "ServiceAccount",
+				Name:      "vc-" + VClusterName,
+				Namespace: ns,
+			},
+		},
+		RoleRef: rbacv1.RoleRef{
+			APIGroup: "rbac.authorization.k8s.io",
+			Kind:     "ClusterRole",
+			Name:     "glab-vcluster-node-reader",
+		},
+	}
+}
+
 func vclusterRoleBinding(ns string) *rbacv1.RoleBinding {
 	return &rbacv1.RoleBinding{
 		ObjectMeta: metav1.ObjectMeta{
@@ -287,9 +315,11 @@ func vclusterConfigSecret(ns string) *corev1.Secret {
         requests:
           cpu: 50m
           memory: 64Mi
+          ephemeral-storage: 32Mi
         limits:
           cpu: 100m
           memory: 128Mi
+          ephemeral-storage: 64Mi
   proxy:
     bindAddress: "0.0.0.0"
     port: 8443
@@ -308,7 +338,11 @@ networking:
 sync:
   fromHost:
     nodes:
-      enabled: false
+      enabled: true
+      selector:
+        all: false
+        labels:
+          lab.internal/sync-host-nodes: "never"
   toHost:
     pods:
       enabled: true
@@ -728,12 +762,14 @@ func labShellPod(ns string) *corev1.Pod {
 					},
 					Resources: corev1.ResourceRequirements{
 						Requests: corev1.ResourceList{
-							corev1.ResourceCPU:    resource.MustParse("50m"),
-							corev1.ResourceMemory: resource.MustParse("64Mi"),
+							corev1.ResourceCPU:              resource.MustParse("50m"),
+							corev1.ResourceMemory:           resource.MustParse("64Mi"),
+							corev1.ResourceEphemeralStorage: resource.MustParse("32Mi"),
 						},
 						Limits: corev1.ResourceList{
-							corev1.ResourceCPU:    resource.MustParse("200m"),
-							corev1.ResourceMemory: resource.MustParse("256Mi"),
+							corev1.ResourceCPU:              resource.MustParse("200m"),
+							corev1.ResourceMemory:           resource.MustParse("256Mi"),
+							corev1.ResourceEphemeralStorage: resource.MustParse("64Mi"),
 						},
 					},
 					SecurityContext: &corev1.SecurityContext{
