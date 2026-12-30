@@ -96,6 +96,7 @@ func labNetworkPolicy(ns string) *networkingv1.NetworkPolicy {
 	udp := corev1.ProtocolUDP
 	port53 := intstr.FromInt(53)
 	port443 := intstr.FromInt(443)
+	port8443 := intstr.FromInt(8443)
 
 	return &networkingv1.NetworkPolicy{
 		ObjectMeta: metav1.ObjectMeta{
@@ -108,11 +109,26 @@ func labNetworkPolicy(ns string) *networkingv1.NetworkPolicy {
 				networkingv1.PolicyTypeIngress,
 				networkingv1.PolicyTypeEgress,
 			},
-			// Allow only intra-namespace ingress (e.g. lab-shell -> vcluster:443).
+			// Allow intra-namespace ingress (lab-shell -> vcluster) and glab-platform -> vcluster:8443
+			// so glab-operator can seed scenarios and glab-api can run scenario verification checks.
 			Ingress: []networkingv1.NetworkPolicyIngressRule{
 				{
 					From: []networkingv1.NetworkPolicyPeer{
 						{PodSelector: &metav1.LabelSelector{}},
+					},
+				},
+				{
+					From: []networkingv1.NetworkPolicyPeer{
+						{
+							NamespaceSelector: &metav1.LabelSelector{
+								MatchLabels: map[string]string{
+									"kubernetes.io/metadata.name": "glab-platform",
+								},
+							},
+						},
+					},
+					Ports: []networkingv1.NetworkPolicyPort{
+						{Protocol: &tcp, Port: &port8443},
 					},
 				},
 			},
