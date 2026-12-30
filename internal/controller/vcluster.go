@@ -250,16 +250,27 @@ func vclusterConfigSecret(ns string) *corev1.Secret {
   distro:
     k8s:
       enabled: true
+      apiServer:
+        enabled: true
+      controllerManager:
+        enabled: true
   backingStore:
     database:
       embedded:
         enabled: true
   coredns:
     enabled: false
+  proxy:
+    extraSANs:
+      - vcluster.%[2]s.svc
+      - vcluster.%[2]s.svc.cluster.local
   statefulSet:
     persistence:
       volumeClaim:
         enabled: false
+networking:
+  advanced:
+    clusterDomain: cluster.local
 sync:
   toHost:
     pods:
@@ -277,9 +288,9 @@ sync:
     persistentVolumeClaims:
       enabled: false
 exportKubeConfig:
-  server: https://%s.%s.svc:443
+  server: https://%[1]s.%[2]s.svc:443
   secret:
-    name: %s
+    name: %[3]s
 `, VClusterName, ns, KubeconfigSecret)
 
 	return &corev1.Secret{
@@ -472,8 +483,8 @@ func vclusterStatefulSet(ns string) *appsv1.StatefulSet {
 									corev1.ResourceMemory: resource.MustParse("256Mi"),
 								},
 								Limits: corev1.ResourceList{
-									corev1.ResourceCPU:    resource.MustParse("500m"),
-									corev1.ResourceMemory: resource.MustParse("768Mi"),
+									corev1.ResourceCPU:    resource.MustParse("1"),
+									corev1.ResourceMemory: resource.MustParse("1Gi"),
 								},
 							},
 							SecurityContext: &corev1.SecurityContext{
