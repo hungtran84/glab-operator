@@ -59,7 +59,7 @@ func labResourceQuota(ns string) *corev1.ResourceQuota {
 				corev1.ResourceRequestsCPU:            resource.MustParse("600m"),
 				corev1.ResourceRequestsMemory:         resource.MustParse("1Gi"),
 				corev1.ResourceLimitsCPU:              resource.MustParse("2"),
-				corev1.ResourceLimitsMemory:           resource.MustParse("2Gi"),
+				corev1.ResourceLimitsMemory:           resource.MustParse("3Gi"),
 				corev1.ResourcePods:                   resource.MustParse("10"),
 				corev1.ResourcePersistentVolumeClaims: resource.MustParse("0"),
 			},

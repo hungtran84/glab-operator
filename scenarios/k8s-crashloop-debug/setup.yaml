@@ -8,6 +8,9 @@ metadata:
     lab.glab.io/scenario: k8s-crashloop-debug
 spec:
   replicas: 1
+  # Recreate avoids a surge pod during rollout, which can exceed the lab memory quota.
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       app: web-app
