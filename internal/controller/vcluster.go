@@ -139,17 +139,8 @@ func labNetworkPolicy(ns string) *networkingv1.NetworkPolicy {
 						{PodSelector: &metav1.LabelSelector{}},
 					},
 				},
-				// 2. DNS to kube-system.
+				// 2. DNS (GKE Autopilot uses Cloud DNS / NodeLocal DNSCache on 169.254.20.10:53).
 				{
-					To: []networkingv1.NetworkPolicyPeer{
-						{
-							NamespaceSelector: &metav1.LabelSelector{
-								MatchLabels: map[string]string{
-									"kubernetes.io/metadata.name": "kube-system",
-								},
-							},
-						},
-					},
 					Ports: []networkingv1.NetworkPolicyPort{
 						{Protocol: &udp, Port: &port53},
 						{Protocol: &tcp, Port: &port53},
@@ -568,8 +559,9 @@ func labShellPod(ns string) *corev1.Pod {
 			},
 		},
 		Spec: corev1.PodSpec{
-			AutomountServiceAccountToken: boolPtr(false),
-			RestartPolicy:                corev1.RestartPolicyAlways,
+			AutomountServiceAccountToken:  boolPtr(false),
+			RestartPolicy:                 corev1.RestartPolicyAlways,
+			TerminationGracePeriodSeconds: int64Ptr(3),
 			SecurityContext: &corev1.PodSecurityContext{
 				RunAsNonRoot: boolPtr(true),
 				RunAsUser:    int64Ptr(1000),
