@@ -237,6 +237,7 @@ func (r *LabSessionReconciler) ensureLabResources(ctx context.Context, session *
 		labLimitRange(ns),
 		labNetworkPolicy(ns),
 		vclusterServiceAccount(ns),
+		vclusterWorkloadServiceAccount(ns),
 		vclusterRole(ns),
 		vclusterRoleBinding(ns),
 		vclusterConfigSecret(ns),

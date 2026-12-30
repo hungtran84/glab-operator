@@ -180,6 +180,19 @@ func vclusterServiceAccount(ns string) *corev1.ServiceAccount {
 	}
 }
 
+// vclusterWorkloadServiceAccount is the host ServiceAccount that vCluster assigns
+// to synced workload pods (for example CoreDNS). The Helm chart creates it by
+// default; without Helm it must be created explicitly, otherwise the syncer
+// fails with: error looking up service account "vc-workload-vcluster".
+func vclusterWorkloadServiceAccount(ns string) *corev1.ServiceAccount {
+	return &corev1.ServiceAccount{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "vc-workload-" + VClusterName,
+			Namespace: ns,
+		},
+	}
+}
+
 func vclusterRole(ns string) *rbacv1.Role {
 	return &rbacv1.Role{
 		ObjectMeta: metav1.ObjectMeta{
@@ -267,6 +280,9 @@ func vclusterConfigSecret(ns string) *corev1.Secret {
         enabled: true
   coredns:
     enabled: true
+    service:
+      spec:
+        type: ClusterIP
     deployment:
       replicas: 1
       resources:
