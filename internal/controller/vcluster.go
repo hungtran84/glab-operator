@@ -261,6 +261,8 @@ func vclusterConfigSecret(ns string) *corev1.Secret {
   coredns:
     enabled: false
   proxy:
+    bindAddress: "0.0.0.0"
+    port: 8443
     extraSANs:
       - vcluster.%[2]s.svc
       - vcluster.%[2]s.svc.cluster.local
