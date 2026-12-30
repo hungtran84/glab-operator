@@ -20,7 +20,7 @@ const (
 	K8sDistroImage      = "ghcr.io/loft-sh/kubernetes:v1.34.0"
 	LabShellImage       = "alpine/kubectl:1.37.4"
 	VClusterName        = "vcluster"
-	ControlPlaneService = "controlplane"
+	ControlPlaneService = "kubernetes-api"
 	ShellPodName        = "lab-shell"
 	KubeconfigSecret    = "vc-vcluster"
 	LabKubeconfigSecret = "lab-kubeconfig"
