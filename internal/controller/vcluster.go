@@ -266,7 +266,16 @@ func vclusterConfigSecret(ns string) *corev1.Secret {
       embedded:
         enabled: true
   coredns:
-    enabled: false
+    enabled: true
+    deployment:
+      replicas: 1
+      resources:
+        requests:
+          cpu: 50m
+          memory: 64Mi
+        limits:
+          cpu: 100m
+          memory: 128Mi
   proxy:
     bindAddress: "0.0.0.0"
     port: 8443
