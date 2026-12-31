@@ -31,10 +31,13 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build and push image (main)
+      # Multi-arch: the Go builder stage runs natively and cross-compiles
+      # for each TARGETARCH, so no QEMU emulation is used.
+      - name: Build and push multi-arch image (main)
         uses: docker/build-push-action@v6
         with:
           context: .
+          platforms: linux/amd64,linux/arm64
           push: true
           tags: |
             ghcr.io/hungtran84/glab-operator:${{ steps.meta.outputs.sha_tag }}
