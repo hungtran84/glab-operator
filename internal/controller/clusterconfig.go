@@ -39,6 +39,13 @@ const (
 	KeyDatabaseEnabled            = "DATABASE_ENABLED"
 	KeyDatabaseImage              = "DATABASE_IMAGE"
 	KeyLinuxVMEnabled             = "LINUX_VM_ENABLED"
+
+	// KeyLabComputeClass names the GKE ComputeClass for lab workloads.
+	// When set, every lab namespace is labeled
+	// cloud.google.com/default-compute-class=<value>, and the Pods the
+	// operator creates in that namespace select the same class.
+	// Empty (default) leaves placement to the cluster default.
+	KeyLabComputeClass = "LAB_COMPUTE_CLASS"
 )
 
 // ClusterConfig holds cluster-specific settings for lab provisioning.
@@ -78,6 +85,9 @@ type ClusterConfig struct {
 	DatabaseEnabled            bool
 	DatabaseImage              string
 	LinuxVMEnabled             bool
+
+	// LabComputeClass, when set, places lab workloads on this ComputeClass.
+	LabComputeClass string
 }
 
 // DefaultClusterConfig returns the settings used when nothing is configured.
@@ -197,6 +207,9 @@ func (c *ClusterConfig) Apply(values map[string]string) error {
 	if v, ok := get(KeyDatabaseImage); ok {
 		c.DatabaseImage = v
 	}
+	if v, ok := get(KeyLabComputeClass); ok {
+		c.LabComputeClass = v
+	}
 	if v, ok := values[KeyNetworkPolicy]; ok && strings.TrimSpace(v) != "" {
 		b, err := strconv.ParseBool(strings.TrimSpace(v))
 		if err != nil {
@@ -213,7 +226,7 @@ func configKeys() []string {
 		KeyNodeSelector, KeyRuntimeClass, KeyVClusterImage, KeyK8sDistroImage,
 		KeyLabShellImage, KeyImageRegistry, KeyNetworkPolicy,
 		KeyLinuxContainerEnabled, KeyLinuxContainerImage, KeyLinuxContainerRuntimeClass,
-		KeyDatabaseEnabled, KeyDatabaseImage, KeyLinuxVMEnabled,
+		KeyDatabaseEnabled, KeyDatabaseImage, KeyLinuxVMEnabled, KeyLabComputeClass,
 	}
 }
 
@@ -284,7 +297,15 @@ func RewriteScenarioImage(image string) string {
 	return reg + "/" + image
 }
 
+const computeClassSelector = "cloud.google.com/compute-class"
+
 func applyPodPlacement(spec *corev1.PodSpec) {
+	if activeConfig.LabComputeClass != "" {
+		if spec.NodeSelector == nil {
+			spec.NodeSelector = map[string]string{}
+		}
+		spec.NodeSelector[computeClassSelector] = activeConfig.LabComputeClass
+	}
 	if len(activeConfig.NodeSelector) > 0 {
 		if spec.NodeSelector == nil {
 			spec.NodeSelector = map[string]string{}

@@ -147,11 +147,41 @@ func (r *LabSessionReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		return ctrl.Result{}, nil
 	}
 
+	// A Ready environment whose Pods disappeared (for example a preempted
+	// Spot node) is marked Interrupted and is not recreated.
+	if session.Status.Phase == labv1alpha1.PhaseInterrupted {
+		return ctrl.Result{RequeueAfter: 30 * time.Second}, nil
+	}
+	if session.Status.Phase == labv1alpha1.PhaseReady {
+		lost, err := r.environmentLost(ctx, &session, labNS)
+		if err != nil {
+			return ctrl.Result{}, err
+		}
+		if lost {
+			if err := r.markInterrupted(ctx, &session); err != nil {
+				return ctrl.Result{}, err
+			}
+			return ctrl.Result{}, nil
+		}
+		if err := r.recordReadyPods(ctx, &session, labNS); err != nil {
+			return ctrl.Result{}, err
+		}
+	}
+
 	// Multi-environment scenarios (linux-container, database, linux-vm).
 	// A scenario without environments keeps the original kubernetes path.
 	envs := sessionEnvironments(&session)
 	if !IsLegacyKubernetes(envs) {
-		return r.reconcileEnvironments(ctx, &session, labNS, envs)
+		res, err := r.reconcileEnvironments(ctx, &session, labNS, envs)
+		if err == nil && session.Status.Phase == labv1alpha1.PhaseReady {
+			if rerr := r.recordReadyPods(ctx, &session, labNS); rerr != nil {
+				return ctrl.Result{}, rerr
+			}
+			if res.RequeueAfter == 0 || res.RequeueAfter > readyCheckInterval {
+				res.RequeueAfter = readyCheckInterval
+			}
+		}
+		return res, err
 	}
 
 	// Ensure namespace, quota, limitrange, networkpolicy, and vCluster resources.
@@ -241,6 +271,12 @@ func (r *LabSessionReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		_ = SyncVirtualPodsAndNodes(ctx, kubeconfigBytes)
 	}
 
+	if session.Status.Phase == labv1alpha1.PhaseReady {
+		if err := r.recordReadyPods(ctx, &session, labNS); err != nil {
+			return ctrl.Result{}, err
+		}
+	}
+
 	// Requeue before next TTL or idle deadline.
 	nextCheck := time.Until(session.Status.ExpiresAt.Time)
 	if untilIdle := time.Until(idleDeadline); untilIdle < nextCheck {
@@ -252,6 +288,9 @@ func (r *LabSessionReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		}
 	} else if nextCheck > 30*time.Second {
 		nextCheck = 30 * time.Second
+	}
+	if session.Status.Phase == labv1alpha1.PhaseReady && nextCheck > readyCheckInterval {
+		nextCheck = readyCheckInterval
 	}
 	if nextCheck < 5*time.Second {
 		nextCheck = 5 * time.Second

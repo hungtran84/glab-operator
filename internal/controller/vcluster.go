@@ -32,18 +32,27 @@ func boolPtr(v bool) *bool    { return &v }
 func int32Ptr(v int32) *int32 { return &v }
 func int64Ptr(v int64) *int64 { return &v }
 
+const defaultComputeClassLabel = "cloud.google.com/default-compute-class"
+
 func labNamespace(ns, sessionName, user, scenario string) *corev1.Namespace {
+	labels := map[string]string{
+		"app.kubernetes.io/managed-by":       "glab-operator",
+		"lab.glab.io/session":                sessionName,
+		"lab.glab.io/scenario":               scenario,
+		"pod-security.kubernetes.io/enforce": "baseline",
+		"pod-security.kubernetes.io/warn":    "restricted",
+		"pod-security.kubernetes.io/audit":   "restricted",
+	}
+	// Namespace default ComputeClass: GKE applies it to every Pod created in
+	// the namespace that does not select a class itself, including Pods that
+	// vCluster syncs from the virtual cluster to the host.
+	if activeConfig.LabComputeClass != "" {
+		labels[defaultComputeClassLabel] = activeConfig.LabComputeClass
+	}
 	return &corev1.Namespace{
 		ObjectMeta: metav1.ObjectMeta{
-			Name: ns,
-			Labels: map[string]string{
-				"app.kubernetes.io/managed-by":       "glab-operator",
-				"lab.glab.io/session":                sessionName,
-				"lab.glab.io/scenario":               scenario,
-				"pod-security.kubernetes.io/enforce": "baseline",
-				"pod-security.kubernetes.io/warn":    "restricted",
-				"pod-security.kubernetes.io/audit":   "restricted",
-			},
+			Name:   ns,
+			Labels: labels,
 			Annotations: map[string]string{
 				"lab.glab.io/user": user,
 			},

@@ -14,7 +14,17 @@ const (
 	PhaseExpired      LabSessionPhase = "Expired"
 	PhaseFailed       LabSessionPhase = "Failed"
 	PhaseDeleting     LabSessionPhase = "Deleting"
+	// PhaseInterrupted means a Ready environment was lost, for example
+	// because its Spot node was preempted. The user can start the lab again.
+	PhaseInterrupted LabSessionPhase = "Interrupted"
 )
+
+// InterruptedMessage is shown to the user when a Ready lab environment is lost.
+const InterruptedMessage = "Your lab environment was interrupted. Please start it again."
+
+// ReadyPodsAnnotation stores the UIDs of the lab Pods observed when the
+// session became Ready, so a later disappearance or replacement is detected.
+const ReadyPodsAnnotation = "lab.glab.io/ready-pod-uids"
 
 // LabSessionSpec defines the desired state of LabSession.
 type LabSessionSpec struct {
