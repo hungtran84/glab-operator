@@ -2,7 +2,7 @@
 
 # Build stage always runs on the runner's native architecture (BUILDPLATFORM)
 # and cross-compiles for TARGETOS/TARGETARCH, so multi-arch builds need no QEMU.
-FROM --platform=$BUILDPLATFORM golang:1.24-alpine AS builder
+FROM --platform=$BUILDPLATFORM golang:1.26-alpine AS builder
 ARG TARGETOS
 ARG TARGETARCH
 WORKDIR /src

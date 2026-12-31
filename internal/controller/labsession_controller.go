@@ -19,6 +19,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	labv1alpha1 "github.com/hungtran84/glab-operator/api/v1alpha1"
+	"github.com/hungtran84/glab-operator/internal/telemetry"
+	"go.opentelemetry.io/otel/attribute"
 )
 
 const (
@@ -36,7 +38,17 @@ type LabSessionReconciler struct {
 }
 
 // Reconcile drives a LabSession through Provisioning -> Ready -> Expired/Deleting.
-func (r *LabSessionReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
+func (r *LabSessionReconciler) Reconcile(ctx context.Context, req ctrl.Request) (res ctrl.Result, retErr error) {
+	ctx, span := telemetry.Tracer().Start(ctx, "LabSession.Reconcile")
+	span.SetAttributes(attribute.String("labsession", req.Name))
+	defer func() {
+		result := "ok"
+		if retErr != nil {
+			result = "error"
+		}
+		telemetry.RecordReconcile(ctx, "", result)
+		span.End()
+	}()
 	logger := log.FromContext(ctx)
 
 	var session labv1alpha1.LabSession
@@ -258,6 +270,9 @@ func (r *LabSessionReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 
 	// Mark Ready.
 	if session.Status.Phase != labv1alpha1.PhaseReady {
+		if session.Status.Phase != labv1alpha1.PhaseReady && !session.CreationTimestamp.IsZero() {
+			telemetry.RecordLabReady(ctx, time.Since(session.CreationTimestamp.Time).Seconds(), session.Spec.Scenario, session.Name)
+		}
 		session.Status.Phase = labv1alpha1.PhaseReady
 		session.Status.Message = "Lab environment ready"
 		if err := r.Status().Update(ctx, &session); err != nil {

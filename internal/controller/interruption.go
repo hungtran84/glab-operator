@@ -11,6 +11,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	labv1alpha1 "github.com/hungtran84/glab-operator/api/v1alpha1"
+	"github.com/hungtran84/glab-operator/internal/telemetry"
 )
 
 // readyCheckInterval is how often a Ready session is re-checked for a lost environment.
@@ -87,6 +88,7 @@ func (r *LabSessionReconciler) environmentLost(ctx context.Context, session *lab
 func (r *LabSessionReconciler) markInterrupted(ctx context.Context, session *labv1alpha1.LabSession) error {
 	log.FromContext(ctx).Info("lab environment lost", "session", session.Name)
 	session.Status.Phase = labv1alpha1.PhaseInterrupted
+	telemetry.RecordLabInterrupted(ctx, session.Spec.Scenario, session.Name, "environment_interrupted")
 	session.Status.Message = labv1alpha1.InterruptedMessage
 	for i := range session.Status.Environments {
 		session.Status.Environments[i].Ready = false

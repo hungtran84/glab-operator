@@ -15,6 +15,7 @@ import (
 
 	labv1alpha1 "github.com/hungtran84/glab-operator/api/v1alpha1"
 	"github.com/hungtran84/glab-operator/internal/controller"
+	"github.com/hungtran84/glab-operator/internal/telemetry"
 	"github.com/hungtran84/glab-operator/scenarios"
 )
 
@@ -36,6 +37,14 @@ func main() {
 	flag.Parse()
 
 	ctrl.SetLogger(zap.New(zap.UseFlagOptions(&zap.Options{Development: false})))
+
+	telProvider, telErr := telemetry.Init(context.Background(), "glab-operator", "v0.4.0")
+	if telErr != nil {
+		setupLog.Error(telErr, "opentelemetry init failed, continuing without telemetry")
+	} else if telProvider != nil && telProvider.Enabled {
+		setupLog.Info("opentelemetry enabled")
+	}
+	defer func() { _ = telProvider.Shutdown(context.Background()) }()
 
 	mgr, err := ctrl.NewManager(ctrl.GetConfigOrDie(), ctrl.Options{
 		Scheme:                 scheme,
