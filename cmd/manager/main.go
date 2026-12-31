@@ -15,6 +15,7 @@ import (
 
 	labv1alpha1 "github.com/hungtran84/glab-operator/api/v1alpha1"
 	"github.com/hungtran84/glab-operator/internal/controller"
+	"github.com/hungtran84/glab-operator/scenarios"
 )
 
 var (
@@ -79,6 +80,14 @@ func main() {
 		setupLog.Error(err, "unable to set up ready check")
 		os.Exit(1)
 	}
+
+	src, err := scenarios.Load()
+	if err != nil {
+		setupLog.Error(err, "unable to load scenarios")
+		os.Exit(1)
+	}
+	scenarios.SetSource(src)
+	setupLog.Info("scenario source loaded", "type", src.Type, "count", len(src.IDs))
 
 	setupLog.Info("starting glab-operator manager")
 	if err := mgr.Start(ctrl.SetupSignalHandler()); err != nil {

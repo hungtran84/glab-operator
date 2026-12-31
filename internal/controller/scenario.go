@@ -46,7 +46,7 @@ type nodeTaint struct {
 
 // IsMultiNodeScenario reports whether the scenario requests 2 or more virtual nodes.
 func IsMultiNodeScenario(scenarioID string) bool {
-	metaRaw, err := scenarios.FS.ReadFile(path.Join(scenarioID, "scenario.yaml"))
+	metaRaw, err := scenarios.ReadFile(path.Join(scenarioID, "scenario.yaml"))
 	if err != nil {
 		return false
 	}
@@ -60,7 +60,7 @@ func IsMultiNodeScenario(scenarioID string) bool {
 // SeedScenario initializes virtual nodes (for multi-node labs) and applies setup.yaml inside the session cluster.
 func SeedScenario(ctx context.Context, kubeconfigBytes []byte, scenarioID string) error {
 	metaPath := path.Join(scenarioID, "scenario.yaml")
-	metaRaw, err := scenarios.FS.ReadFile(metaPath)
+	metaRaw, err := scenarios.ReadFile(metaPath)
 	if err != nil {
 		return fmt.Errorf("unknown scenario %q: %w", scenarioID, err)
 	}
@@ -70,7 +70,7 @@ func SeedScenario(ctx context.Context, kubeconfigBytes []byte, scenarioID string
 	}
 
 	setupPath := path.Join(scenarioID, "setup.yaml")
-	setupRaw, err := scenarios.FS.ReadFile(setupPath)
+	setupRaw, err := scenarios.ReadFile(setupPath)
 	if err != nil {
 		return fmt.Errorf("read setup.yaml for %q: %w", scenarioID, err)
 	}
