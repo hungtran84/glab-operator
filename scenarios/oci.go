@@ -2,6 +2,7 @@ package scenarios
 
 import (
 	"archive/tar"
+	"bufio"
 	"compress/gzip"
 	"context"
 	"encoding/json"
@@ -121,21 +122,24 @@ func safeJoin(root, name string) (string, error) {
 // writeLayer stores one layer. Tar layers (as pushed by "oras push" of a
 // directory) are extracted; a plain file layer is written under its title.
 func writeLayer(root string, l ocispec.Descriptor, r io.Reader) error {
-	switch l.MediaType {
-	case "application/vnd.oci.image.layer.v1.tar", "application/vnd.oci.image.layer.v1.tar+gzip",
-		"application/vnd.oci.image.layer.v1.tar+zstd":
+	if strings.Contains(l.MediaType, "layer.v1.tar") || l.Annotations["io.deis.oras.content.unpack"] == "true" {
 		if strings.HasSuffix(l.MediaType, "zstd") {
 			return fmt.Errorf("zstd layers are not supported")
 		}
-		var tr io.Reader = r
-		if strings.HasSuffix(l.MediaType, "gzip") {
-			gz, err := gzip.NewReader(r)
+		// oras pushes directories as gzip-compressed tar layers even when the
+		// media type says plain tar, so detect gzip by its magic bytes.
+		br := bufio.NewReader(r)
+		var tr io.Reader = br
+		if magic, _ := br.Peek(2); len(magic) == 2 && magic[0] == 0x1f && magic[1] == 0x8b {
+			gz, err := gzip.NewReader(br)
 			if err != nil {
 				return err
 			}
 			defer gz.Close()
 			tr = gz
 		}
+		// Directory entries in the tar already carry their path from the
+		// pushed directory, so extract at the root.
 		return extractTar(root, tar.NewReader(tr))
 	}
 	title := l.Annotations[ocispec.AnnotationTitle]
