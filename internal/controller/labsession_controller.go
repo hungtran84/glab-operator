@@ -121,7 +121,7 @@ func (r *LabSessionReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	}
 	if session.Status.Phase == "" || session.Status.Phase == labv1alpha1.PhasePending {
 		session.Status.Phase = labv1alpha1.PhaseProvisioning
-		session.Status.Message = "Provisioning lab cluster"
+		session.Status.Message = "Preparing your lab environment"
 		statusChanged = true
 	}
 	if statusChanged {
