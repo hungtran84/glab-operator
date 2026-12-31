@@ -170,6 +170,12 @@ func podReadyByName(ctx context.Context, c client.Client, ns, name string) (bool
 var envClient client.Client
 
 func createIfMissing(ctx context.Context, c client.Client, obj client.Object) error {
+	existing := obj.DeepCopyObject().(client.Object)
+	if err := c.Get(ctx, client.ObjectKeyFromObject(obj), existing); err == nil {
+		return nil
+	} else if !apierrors.IsNotFound(err) {
+		return err
+	}
 	err := c.Create(ctx, obj)
 	if err != nil && !apierrors.IsAlreadyExists(err) {
 		return err
