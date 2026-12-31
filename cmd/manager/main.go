@@ -60,6 +60,7 @@ func main() {
 		"storageClass", clusterCfg.StorageClass,
 		"nodeSelector", clusterCfg.NodeSelector,
 		"runtimeClass", clusterCfg.RuntimeClass,
+		"networkPolicyEnabled", clusterCfg.NetworkPolicyEnabled,
 	)
 
 	if err = (&controller.LabSessionReconciler{

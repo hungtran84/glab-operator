@@ -257,7 +257,6 @@ func (r *LabSessionReconciler) ensureLabResources(ctx context.Context, session *
 		labNamespace(ns, session.Name, session.Spec.User, session.Spec.Scenario),
 		labResourceQuota(ns),
 		labLimitRange(ns),
-		labNetworkPolicy(ns),
 		vclusterServiceAccount(ns),
 		vclusterWorkloadServiceAccount(ns),
 		vclusterRole(ns),
@@ -270,6 +269,9 @@ func (r *LabSessionReconciler) ensureLabResources(ctx context.Context, session *
 	}
 	if IsMultiNodeScenario(session.Spec.Scenario) {
 		objects = append(objects, vclusterNodeReaderBinding(ns))
+	}
+	if activeConfig.NetworkPolicyEnabled {
+		objects = append(objects, labNetworkPolicy(ns))
 	}
 	for _, obj := range objects {
 		if err := r.ensureExists(ctx, obj); err != nil {

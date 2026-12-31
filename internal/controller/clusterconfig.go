@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"strconv"
 	"strings"
 
 	corev1 "k8s.io/api/core/v1"
@@ -30,6 +31,7 @@ const (
 	KeyK8sDistroImage    = "K8S_DISTRO_IMAGE"
 	KeyLabShellImage     = "LAB_SHELL_IMAGE"
 	KeyImageRegistry     = "IMAGE_REGISTRY"
+	KeyNetworkPolicy     = "NETWORK_POLICY_ENABLED"
 )
 
 // ClusterConfig holds cluster-specific settings for lab provisioning.
@@ -56,16 +58,22 @@ type ClusterConfig struct {
 	// ImageRegistry, when set, replaces the registry host of scenario workload
 	// images pulled from docker.io (for example a pull-through mirror).
 	ImageRegistry string
+	// NetworkPolicyEnabled controls whether lab namespaces get the lab
+	// isolation NetworkPolicy. Disable it on clusters whose CNI does not
+	// enforce NetworkPolicy only if the policy causes problems; an
+	// unenforced policy is otherwise harmless.
+	NetworkPolicyEnabled bool
 }
 
 // DefaultClusterConfig returns the settings used when nothing is configured.
 func DefaultClusterConfig() ClusterConfig {
 	return ClusterConfig{
-		PlatformNamespace: "glab-platform",
-		DeniedEgressCIDRs: []string{"10.10.0.0/20", "10.20.0.0/16", "169.254.169.254/32"},
-		VClusterImage:     VClusterImage,
-		K8sDistroImage:    K8sDistroImage,
-		LabShellImage:     LabShellImage,
+		PlatformNamespace:    "glab-platform",
+		DeniedEgressCIDRs:    []string{"10.10.0.0/20", "10.20.0.0/16", "169.254.169.254/32"},
+		VClusterImage:        VClusterImage,
+		K8sDistroImage:       K8sDistroImage,
+		LabShellImage:        LabShellImage,
+		NetworkPolicyEnabled: true,
 	}
 }
 
@@ -146,6 +154,13 @@ func (c *ClusterConfig) Apply(values map[string]string) error {
 	if v, ok := get(KeyImageRegistry); ok {
 		c.ImageRegistry = strings.TrimSuffix(v, "/")
 	}
+	if v, ok := values[KeyNetworkPolicy]; ok && strings.TrimSpace(v) != "" {
+		b, err := strconv.ParseBool(strings.TrimSpace(v))
+		if err != nil {
+			return fmt.Errorf("%s: %q is not a boolean", KeyNetworkPolicy, v)
+		}
+		c.NetworkPolicyEnabled = b
+	}
 	return nil
 }
 
@@ -153,7 +168,7 @@ func configKeys() []string {
 	return []string{
 		KeyPlatformNamespace, KeyDNSServerIPs, KeyDeniedEgressCIDRs, KeyStorageClass,
 		KeyNodeSelector, KeyRuntimeClass, KeyVClusterImage, KeyK8sDistroImage,
-		KeyLabShellImage, KeyImageRegistry,
+		KeyLabShellImage, KeyImageRegistry, KeyNetworkPolicy,
 	}
 }
 
