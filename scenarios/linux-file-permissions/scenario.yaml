@@ -1,0 +1,17 @@
+id: linux-file-permissions
+title: "Fix File Permissions on a Linux Host"
+exam: Linux
+domain: "File permissions"
+difficulty: beginner
+estimatedMinutes: 10
+nodes: 1
+ttlSeconds: 7200
+environments:
+  - name: workstation
+    type: linux-container
+checks:
+  - name: app_config_permissions
+    environment: workstation
+    script: verify.sh
+description: |
+  On this Ubuntu host the file app.conf in your home directory can be read and written by everyone. Restrict it so that only the owner can read and write it, and make sure the owner is still student.

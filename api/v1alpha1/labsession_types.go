@@ -29,6 +29,21 @@ type LabSessionSpec struct {
 
 	// IdleTimeoutSeconds is the idle expiry window in seconds. Defaults to 1800 (30m).
 	IdleTimeoutSeconds int32 `json:"idleTimeoutSeconds,omitempty"`
+
+	// Environments optionally lists the environments of this session.
+	// When empty, the environments come from the scenario; a scenario
+	// without environments is one kubernetes environment.
+	Environments []LabEnvironment `json:"environments,omitempty"`
+}
+
+// LabEnvironment describes one environment of a lab session.
+type LabEnvironment struct {
+	// Name identifies the environment inside the session. Defaults to the type.
+	Name string `json:"name,omitempty"`
+	// Type is kubernetes, linux-container, database or linux-vm.
+	Type string `json:"type"`
+	// Image optionally overrides the default image of the environment type.
+	Image string `json:"image,omitempty"`
 }
 
 // LabSessionStatus defines the observed state of LabSession.
@@ -42,6 +57,18 @@ type LabSessionStatus struct {
 	LastActivityAt      *metav1.Time    `json:"lastActivityAt,omitempty"`
 	ScenarioSeeded      bool            `json:"scenarioSeeded,omitempty"`
 	Message             string          `json:"message,omitempty"`
+	// Environments lists the provisioned environments and their terminal targets.
+	Environments []EnvironmentStatus `json:"environments,omitempty"`
+}
+
+// EnvironmentStatus is the observed state of one environment.
+type EnvironmentStatus struct {
+	Name      string   `json:"name"`
+	Type      string   `json:"type"`
+	PodName   string   `json:"podName,omitempty"`
+	Container string   `json:"container,omitempty"`
+	Command   []string `json:"command,omitempty"`
+	Ready     bool     `json:"ready,omitempty"`
 }
 
 // LabSession is the Schema for the labsessions API.

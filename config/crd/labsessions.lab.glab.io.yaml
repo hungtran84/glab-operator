@@ -63,6 +63,24 @@ spec:
                   minimum: 60
                   maximum: 7200
                   default: 1800
+                environments:
+                  type: array
+                  items:
+                    type: object
+                    required:
+                      - type
+                    properties:
+                      name:
+                        type: string
+                      type:
+                        type: string
+                        enum:
+                          - kubernetes
+                          - linux-container
+                          - database
+                          - linux-vm
+                      image:
+                        type: string
             status:
               type: object
               properties:
@@ -86,3 +104,22 @@ spec:
                   type: boolean
                 message:
                   type: string
+                environments:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      name:
+                        type: string
+                      type:
+                        type: string
+                      podName:
+                        type: string
+                      container:
+                        type: string
+                      command:
+                        type: array
+                        items:
+                          type: string
+                      ready:
+                        type: boolean

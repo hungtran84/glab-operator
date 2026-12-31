@@ -10,7 +10,7 @@ func (in *LabSession) DeepCopyInto(out *LabSession) {
 	*out = *in
 	out.TypeMeta = in.TypeMeta
 	in.ObjectMeta.DeepCopyInto(&out.ObjectMeta)
-	out.Spec = in.Spec
+	in.Spec.DeepCopyInto(&out.Spec)
 	in.Status.DeepCopyInto(&out.Status)
 }
 
@@ -75,6 +75,35 @@ func (in *LabSessionStatus) DeepCopyInto(out *LabSessionStatus) {
 		in, out := &in.LastActivityAt, &out.LastActivityAt
 		*out = (*in).DeepCopy()
 	}
+	if in.Environments != nil {
+		in, out := &in.Environments, &out.Environments
+		*out = make([]EnvironmentStatus, len(*in))
+		for i := range *in {
+			(*in)[i].DeepCopyInto(&(*out)[i])
+		}
+	}
+}
+
+// DeepCopyInto copies EnvironmentStatus into out.
+func (in *EnvironmentStatus) DeepCopyInto(out *EnvironmentStatus) {
+	*out = *in
+	if in.Command != nil {
+		in, out := &in.Command, &out.Command
+		*out = make([]string, len(*in))
+		copy(*out, *in)
+	}
 }
 
 var _ = metav1.Time{}
+
+// DeepCopyInto copies LabSessionSpec into out.
+func (in *LabSessionSpec) DeepCopyInto(out *LabSessionSpec) {
+	*out = *in
+	if in.Environments != nil {
+		in, out := &in.Environments, &out.Environments
+		*out = make([]LabEnvironment, len(*in))
+		copy(*out, *in)
+	}
+}
+
+// DeepCopyInto copies LabSessionStatus into out.

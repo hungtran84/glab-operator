@@ -1,0 +1,17 @@
+id: linux-cpu-hog
+title: "Find and Stop a CPU-Hogging Process"
+exam: Linux
+domain: "Processes"
+difficulty: beginner
+estimatedMinutes: 10
+nodes: 1
+ttlSeconds: 7200
+environments:
+  - name: workstation
+    type: linux-container
+checks:
+  - name: cpu_hog_stopped
+    environment: workstation
+    script: verify.sh
+description: |
+  This Ubuntu host is slow because a background process keeps using the CPU. Find the process and stop it without stopping anything else.

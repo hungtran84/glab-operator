@@ -1,0 +1,17 @@
+id: postgres-role-grant
+title: "Fix a Missing SELECT Grant in PostgreSQL"
+exam: Database
+domain: "Roles and privileges"
+difficulty: beginner
+estimatedMinutes: 10
+nodes: 1
+ttlSeconds: 7200
+environments:
+  - name: database
+    type: database
+checks:
+  - name: reporter_can_select
+    environment: database
+    script: verify.sh
+description: |
+  The reporting role reporter cannot read the orders table. Connect with psql and grant the missing privilege so reporter can read orders but still cannot modify it.

@@ -32,6 +32,13 @@ const (
 	KeyLabShellImage     = "LAB_SHELL_IMAGE"
 	KeyImageRegistry     = "IMAGE_REGISTRY"
 	KeyNetworkPolicy     = "NETWORK_POLICY_ENABLED"
+
+	KeyLinuxContainerEnabled      = "LINUX_CONTAINER_ENABLED"
+	KeyLinuxContainerImage        = "LINUX_CONTAINER_IMAGE"
+	KeyLinuxContainerRuntimeClass = "LINUX_CONTAINER_RUNTIME_CLASS"
+	KeyDatabaseEnabled            = "DATABASE_ENABLED"
+	KeyDatabaseImage              = "DATABASE_IMAGE"
+	KeyLinuxVMEnabled             = "LINUX_VM_ENABLED"
 )
 
 // ClusterConfig holds cluster-specific settings for lab provisioning.
@@ -63,6 +70,14 @@ type ClusterConfig struct {
 	// enforce NetworkPolicy only if the policy causes problems; an
 	// unenforced policy is otherwise harmless.
 	NetworkPolicyEnabled bool
+
+	// Environment types.
+	LinuxContainerEnabled      bool
+	LinuxContainerImage        string
+	LinuxContainerRuntimeClass string
+	DatabaseEnabled            bool
+	DatabaseImage              string
+	LinuxVMEnabled             bool
 }
 
 // DefaultClusterConfig returns the settings used when nothing is configured.
@@ -74,6 +89,12 @@ func DefaultClusterConfig() ClusterConfig {
 		K8sDistroImage:       K8sDistroImage,
 		LabShellImage:        LabShellImage,
 		NetworkPolicyEnabled: true,
+
+		LinuxContainerEnabled: true,
+		LinuxContainerImage:   "ghcr.io/hungtran84/kubelab-linux:v0.2.0",
+		DatabaseEnabled:       true,
+		DatabaseImage:         "postgres:16",
+		LinuxVMEnabled:        false,
 	}
 }
 
@@ -154,6 +175,28 @@ func (c *ClusterConfig) Apply(values map[string]string) error {
 	if v, ok := get(KeyImageRegistry); ok {
 		c.ImageRegistry = strings.TrimSuffix(v, "/")
 	}
+	for key, dst := range map[string]*bool{
+		KeyLinuxContainerEnabled: &c.LinuxContainerEnabled,
+		KeyDatabaseEnabled:       &c.DatabaseEnabled,
+		KeyLinuxVMEnabled:        &c.LinuxVMEnabled,
+	} {
+		if v, ok := values[key]; ok && strings.TrimSpace(v) != "" {
+			b, err := strconv.ParseBool(strings.TrimSpace(v))
+			if err != nil {
+				return fmt.Errorf("%s: %q is not a boolean", key, v)
+			}
+			*dst = b
+		}
+	}
+	if v, ok := get(KeyLinuxContainerImage); ok {
+		c.LinuxContainerImage = v
+	}
+	if v, ok := values[KeyLinuxContainerRuntimeClass]; ok {
+		c.LinuxContainerRuntimeClass = strings.TrimSpace(v)
+	}
+	if v, ok := get(KeyDatabaseImage); ok {
+		c.DatabaseImage = v
+	}
 	if v, ok := values[KeyNetworkPolicy]; ok && strings.TrimSpace(v) != "" {
 		b, err := strconv.ParseBool(strings.TrimSpace(v))
 		if err != nil {
@@ -169,6 +212,8 @@ func configKeys() []string {
 		KeyPlatformNamespace, KeyDNSServerIPs, KeyDeniedEgressCIDRs, KeyStorageClass,
 		KeyNodeSelector, KeyRuntimeClass, KeyVClusterImage, KeyK8sDistroImage,
 		KeyLabShellImage, KeyImageRegistry, KeyNetworkPolicy,
+		KeyLinuxContainerEnabled, KeyLinuxContainerImage, KeyLinuxContainerRuntimeClass,
+		KeyDatabaseEnabled, KeyDatabaseImage, KeyLinuxVMEnabled,
 	}
 }
 

@@ -147,6 +147,13 @@ func (r *LabSessionReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		return ctrl.Result{}, nil
 	}
 
+	// Multi-environment scenarios (linux-container, database, linux-vm).
+	// A scenario without environments keeps the original kubernetes path.
+	envs := sessionEnvironments(&session)
+	if !IsLegacyKubernetes(envs) {
+		return r.reconcileEnvironments(ctx, &session, labNS, envs)
+	}
+
 	// Ensure namespace, quota, limitrange, networkpolicy, and vCluster resources.
 	if err := r.ensureLabResources(ctx, &session, labNS); err != nil {
 		logger.Error(err, "failed to ensure lab resources", "session", session.Name)
@@ -327,3 +334,24 @@ var (
 	_ = rbacv1.Role{}
 	_ = networkingv1.NetworkPolicy{}
 )
+
+// sessionEnvironments returns spec.environments when set, otherwise the
+// environments declared by the scenario.
+func sessionEnvironments(session *labv1alpha1.LabSession) []Environment {
+	if len(session.Spec.Environments) == 0 {
+		return ScenarioEnvironments(session.Spec.Scenario)
+	}
+	out := make([]Environment, 0, len(session.Spec.Environments))
+	for _, e := range session.Spec.Environments {
+		t := e.Type
+		if t == "" {
+			t = EnvKubernetes
+		}
+		name := e.Name
+		if name == "" {
+			name = t
+		}
+		out = append(out, Environment{Name: name, Type: t, Image: e.Image})
+	}
+	return out
+}
