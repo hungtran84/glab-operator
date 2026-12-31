@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"os"
 
@@ -44,6 +45,22 @@ func main() {
 		setupLog.Error(err, "unable to start manager")
 		os.Exit(1)
 	}
+
+	clusterCfg, cfgFound, err := controller.LoadClusterConfig(context.Background(), mgr.GetAPIReader(), controller.OperatorNamespace())
+	if err != nil {
+		setupLog.Error(err, "unable to load cluster configuration")
+		os.Exit(1)
+	}
+	controller.SetClusterConfig(clusterCfg)
+	setupLog.Info("cluster configuration loaded",
+		"configMapFound", cfgFound,
+		"platformNamespace", clusterCfg.PlatformNamespace,
+		"dnsServerIPs", clusterCfg.DNSServerIPs,
+		"deniedEgressCIDRs", clusterCfg.DeniedEgressCIDRs,
+		"storageClass", clusterCfg.StorageClass,
+		"nodeSelector", clusterCfg.NodeSelector,
+		"runtimeClass", clusterCfg.RuntimeClass,
+	)
 
 	if err = (&controller.LabSessionReconciler{
 		Client: mgr.GetClient(),

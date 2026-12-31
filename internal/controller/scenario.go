@@ -112,6 +112,7 @@ func SeedScenario(ctx context.Context, kubeconfigBytes []byte, scenarioID string
 			continue
 		}
 		obj := &unstructured.Unstructured{Object: rawObj}
+		rewriteScenarioImages(rawObj)
 		gvk := obj.GroupVersionKind()
 		mapping, err := mapper.RESTMapping(gvk.GroupKind(), gvk.Version)
 		if err != nil {

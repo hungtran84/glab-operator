@@ -2,6 +2,7 @@ package controller
 
 import (
 	"fmt"
+	"strings"
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -93,6 +94,25 @@ func labLimitRange(ns string) *corev1.LimitRange {
 	}
 }
 
+// dnsEgressRule allows DNS (port 53). With no configured resolver IPs it allows
+// DNS to any destination; otherwise only to the configured resolver IPs.
+func dnsEgressRule(udp, tcp corev1.Protocol, port53 intstr.IntOrString) networkingv1.NetworkPolicyEgressRule {
+	rule := networkingv1.NetworkPolicyEgressRule{
+		Ports: []networkingv1.NetworkPolicyPort{
+			{Protocol: &udp, Port: &port53},
+			{Protocol: &tcp, Port: &port53},
+		},
+	}
+	for _, ip := range activeConfig.DNSServerIPs {
+		cidr := ip + "/32"
+		if strings.Contains(ip, ":") {
+			cidr = ip + "/128"
+		}
+		rule.To = append(rule.To, networkingv1.NetworkPolicyPeer{IPBlock: &networkingv1.IPBlock{CIDR: cidr}})
+	}
+	return rule
+}
+
 func labNetworkPolicy(ns string) *networkingv1.NetworkPolicy {
 	tcp := corev1.ProtocolTCP
 	udp := corev1.ProtocolUDP
@@ -122,7 +142,7 @@ func labNetworkPolicy(ns string) *networkingv1.NetworkPolicy {
 						{
 							NamespaceSelector: &metav1.LabelSelector{
 								MatchLabels: map[string]string{
-									"kubernetes.io/metadata.name": "glab-platform",
+									"kubernetes.io/metadata.name": activeConfig.PlatformNamespace,
 								},
 							},
 						},
@@ -138,22 +158,13 @@ func labNetworkPolicy(ns string) *networkingv1.NetworkPolicy {
 						{PodSelector: &metav1.LabelSelector{}},
 					},
 				},
-				{
-					Ports: []networkingv1.NetworkPolicyPort{
-						{Protocol: &udp, Port: &port53},
-						{Protocol: &tcp, Port: &port53},
-					},
-				},
+				dnsEgressRule(udp, tcp, port53),
 				{
 					To: []networkingv1.NetworkPolicyPeer{
 						{
 							IPBlock: &networkingv1.IPBlock{
-								CIDR: "0.0.0.0/0",
-								Except: []string{
-									"10.10.0.0/20",
-									"10.20.0.0/16",
-									"169.254.169.254/32",
-								},
+								CIDR:   "0.0.0.0/0",
+								Except: append([]string(nil), activeConfig.DeniedEgressCIDRs...),
 							},
 						},
 					},
@@ -528,7 +539,7 @@ func vclusterStatefulSet(ns string) *appsv1.StatefulSet {
 		"release": VClusterName,
 	}
 
-	return &appsv1.StatefulSet{
+	sts := &appsv1.StatefulSet{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      VClusterName,
 			Namespace: ns,
@@ -571,7 +582,7 @@ func vclusterStatefulSet(ns string) *appsv1.StatefulSet {
 					InitContainers: []corev1.Container{
 						{
 							Name:    "kubernetes",
-							Image:   K8sDistroImage,
+							Image:   activeConfig.K8sDistroImage,
 							Command: []string{"cp"},
 							Args:    []string{"-r", "/kubernetes/.", "/binaries/"},
 							VolumeMounts: []corev1.VolumeMount{
@@ -596,7 +607,7 @@ func vclusterStatefulSet(ns string) *appsv1.StatefulSet {
 					Containers: []corev1.Container{
 						{
 							Name:  "syncer",
-							Image: VClusterImage,
+							Image: activeConfig.VClusterImage,
 							Env: []corev1.EnvVar{
 								{Name: "VCLUSTER_NAME", Value: VClusterName},
 								{Name: "LOFT_LOG_ENCODING", Value: "console"},
@@ -692,9 +703,9 @@ func vclusterStatefulSet(ns string) *appsv1.StatefulSet {
 			},
 		},
 	}
+	applyPodPlacement(&sts.Spec.Template.Spec)
+	return sts
 }
-
-
 
 // sanitizedKubeconfigSecret creates a neutral student kubeconfig Secret that hides
 // internal service names, cluster names, and namespaces.
@@ -748,7 +759,7 @@ func sanitizedKubeconfigSecret(ns string, rawKubeconfig []byte) (*corev1.Secret,
 
 func labShellPod(ns string) *corev1.Pod {
 	mode := int32(0444)
-	return &corev1.Pod{
+	pod := &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      ShellPodName,
 			Namespace: ns,
@@ -793,7 +804,7 @@ func labShellPod(ns string) *corev1.Pod {
 			Containers: []corev1.Container{
 				{
 					Name:    "shell",
-					Image:   LabShellImage,
+					Image:   activeConfig.LabShellImage,
 					Command: []string{"/bin/sh", "-c", "exec sleep infinity"},
 					Env: []corev1.EnvVar{
 						{Name: "KUBECONFIG", Value: "/etc/kube/config"},
@@ -829,4 +840,6 @@ func labShellPod(ns string) *corev1.Pod {
 			},
 		},
 	}
+	applyPodPlacement(&pod.Spec)
+	return pod
 }
