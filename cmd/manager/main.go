@@ -87,7 +87,7 @@ func main() {
 		os.Exit(1)
 	}
 	scenarios.SetSource(src)
-	setupLog.Info("scenario source loaded", "type", src.Type, "count", len(src.IDs))
+	setupLog.Info("scenario source loaded", "type", src.Type, "version", src.Version, "count", len(src.IDs))
 
 	setupLog.Info("starting glab-operator manager")
 	if err := mgr.Start(ctrl.SetupSignalHandler()); err != nil {
