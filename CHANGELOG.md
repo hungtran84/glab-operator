@@ -1,4 +1,10 @@
 # Changelog
+## [0.5.0] - 2027-01-01
+
+### Added
+- Outbound WebSocket Server Agent () connecting lab clusters to the Cloudflare KubeLab Hub ( Durable Object) for LabSession CRUD, heartbeats, and multiplexed terminal exec.
+- Multi-arch  publishing  ().
+
 ## [0.4.0] - 2026-12-31
 
 ### Added
